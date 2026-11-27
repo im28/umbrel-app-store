@@ -4,7 +4,6 @@ Personal [umbrelOS](https://umbrel.com) app store.
 
 | App | What it does |
 |---|---|
-| `im28-photos-share` | [Immich Public Proxy](https://github.com/alangrainger/immich-public-proxy) with its own Tailscale node (`photos`) and Funnel. Shared Immich links are public, and Immich itself stays private. |
 | `im28-public-gateway` | Everything public, in one place: its own Tailscale node and Funnel per service, limited to a few paths. `photos` serves Immich share links ([Immich Public Proxy](https://github.com/alangrainger/immich-public-proxy)); `books` serves BookOrbit's OPDS catalog and Readest/KOReader sync. Replaces `im28-photos-share`. |
 | `im28-storyteller` | [Storyteller](https://storyteller-platform.dev): turns ebooks plus audiobooks into read-along books. Files → Books is the watched folder. |
 | `im28-bookorbit` | [BookOrbit](https://bookorbit.app) ebook library (OPDS, Readest/KOReader sync) with [Shelfmark](https://github.com/calibrain/shelfmark) inside, and a shim from `images/bookorbit-shim` so Book Requests search and download by themselves. Standard Ebooks and Project Gutenberg are built in. |
