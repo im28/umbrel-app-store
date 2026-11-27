@@ -8,8 +8,12 @@ version: "3.7"
 # so a finished download is hardlinked into the Book Dock instead of copied:
 #   library/              the library (or a Files folder connected through folderAccess)
 #   book-dock/            BOOK_DOCK_PATH
-#   downloads/shelfmark/  Shelfmark's output (Shelfmark: /books, shim: /downloads/shelfmark)
+#   downloads/shelfmark/  Shelfmark's output (Shelfmark and shim: /downloads/shelfmark)
+#   downloads/torrents/   where Transmission downloads and seeds (Transmission and Shelfmark: /downloads/torrents)
 #   downloads/jobs/       one folder per grab (shim: /downloads/jobs; BookOrbit maps /downloads -> /media/downloads)
+# Transmission, Shelfmark and the shim all mount downloads/ as /downloads, so a finished torrent is
+# hardlinked into Shelfmark's folder and on into the job folder, and Transmission keeps seeding the one copy.
+# Separate mounts would make every one of those a copy (link(2) fails across bind mounts).
 
 services:
   app_proxy:
@@ -88,22 +92,59 @@ services:
       PUID: "1000"
       PGID: "1000"
       SHELFMARK_API_KEY: ${APP_BOOKORBIT_SHELFMARK_API_KEY}
+      # Shelfmark reads these before its settings page (and shows them there as set from the environment).
+      # Books go to /downloads/shelfmark, on the same mount as the torrent folder (see the top of this file).
+      # INGEST_DIR is Shelfmark's old name for its Destination setting.
+      INGEST_DIR: /downloads/shelfmark
+      # Audiobooks: a single file is renamed to "Author - Title.ext"; several files stay together in one folder.
+      FILE_ORGANIZATION_AUDIOBOOK: rename_and_group
+      HARDLINK_TORRENTS_AUDIOBOOK: "true"
+      # Torrent client for AudiobookBay. Seeding: stop at a ratio of 1, or after a day without upload.
+      PROWLARR_TORRENT_CLIENT: transmission
+      TRANSMISSION_URL: http://im28-bookorbit_transmission_1:9091
+      TRANSMISSION_USERNAME: transmission
+      TRANSMISSION_PASSWORD: ${APP_BOOKORBIT_TRANSMISSION_PASSWORD}
+      TRANSMISSION_DOWNLOAD_DIR: /downloads/torrents
+      TRANSMISSION_CATEGORY_AUDIOBOOK: audiobooks
+      ABB_SEED_RATIO: "1"
+      ABB_SEED_TIME_MINUTES: "1440"
     volumes:
       - ${APP_DATA_DIR}/data/shelfmark:/config
-      - ${APP_DATA_DIR}/data/media/downloads/shelfmark:/books
+      - ${APP_DATA_DIR}/data/media/downloads:/downloads
     mem_limit: 1g
     cpu_shares: 512
 
+  # BitTorrent client for Shelfmark's AudiobookBay source. Not reachable from outside the app (no web UI
+  # is published and no peer port is opened), and Shelfmark logs in with a password derived in exports.sh.
+  # Open its UI through an SSH tunnel to this container if needed.
+  transmission:
+    image: linuxserver/transmission:4.1.4@sha256:5b3c27a96c8a37c878a525ebf377a32032c3a3acfe845ecaa7c3eb10b09c2caa
+    restart: on-failure
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      USER: transmission
+      PASS: ${APP_BOOKORBIT_TRANSMISSION_PASSWORD}
+    volumes:
+      - ${APP_DATA_DIR}/data/transmission:/config
+      - ${APP_DATA_DIR}/data/media/downloads:/downloads
+    # The image starts as root (s6) and drops to PUID/PGID, so it needs these to chown and drop privileges.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    cpu_shares: 256
+
   shim:
-    image: ghcr.io/im28/umbrel-bookorbit-shim:a233872442d5a7cf487a22ec5aba9dfc8834a8c2@sha256:27a540e93a9529cdd79613f496b2f5e54a462bee4f1def26d674e46efd8efc44
+    image: ghcr.io/im28/umbrel-bookorbit-shim:77dfd0df7eb7e99a07b08087beae76b6d525fa08@sha256:bc9bfb3742f382bc898004956c5cab7c117483b8af3071f0739f08ce8722de39
     restart: on-failure
     user: "1000:1000"
     environment:
       SHIM_API_KEY: ${APP_BOOKORBIT_SHIM_API_KEY}
       SHELFMARK_URL: http://im28-bookorbit_shelfmark_1:8084
       SHELFMARK_API_KEY: ${APP_BOOKORBIT_SHELFMARK_API_KEY}
-      SHIM_SOURCES: standard_ebooks,gutenberg,librivox,direct_download,libgen
-      SHIM_SHELFMARK_ROOT: /books
+      SHIM_SOURCES: standard_ebooks,gutenberg,librivox,direct_download,libgen,audiobookbay
+      SHIM_SHELFMARK_ROOT: /downloads/shelfmark
       SHIM_LOCAL_ROOT: /downloads/shelfmark
       SHIM_JOBS_DIR: /downloads/jobs
     volumes:

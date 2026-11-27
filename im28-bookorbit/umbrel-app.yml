@@ -3,7 +3,7 @@ id: im28-bookorbit
 category: media
 name: BookOrbit
 icon: https://cdn.jsdelivr.net/gh/im28/umbrel-app-store@main/im28-bookorbit/icon.png
-version: "3.10.0-3"
+version: "3.10.0-4"
 tagline: Your ebook library, with book requests that download themselves
 description: >-
   BookOrbit is a self-hosted ebook and audiobook library with a web reader, an OPDS feed, KOReader and
@@ -12,8 +12,10 @@ description: >-
 
   This package adds Book Requests that fetch books by themselves. Request a book, and BookOrbit
   searches, downloads and files it into your library. Downloads come from Standard Ebooks and Project
-  Gutenberg (public-domain books, built in) and from Shelfmark, which runs inside this app. Shelfmark
-  ships with every source switched off, so what it adds is up to you.
+  Gutenberg (public-domain books) and LibriVox (public-domain audiobooks), all built in, and from
+  Shelfmark, which runs inside this app. Shelfmark ships with every source switched off, so what it
+  adds is up to you. Torrent sources such as AudiobookBay are fetched by a Transmission that also runs
+  inside this app.
 
 
   First visit: create the admin account. BookOrbit asks for a setup token; it is the password shown
@@ -49,6 +51,6 @@ backupIgnore:
   - data/media/book-dock/*
   - data/app/cache/*
   - data/app/tmp/*
-releaseNotes: "Audiobook requests: the shim now searches LibriVox (public-domain audiobooks on the Internet Archive) and downloads the single M4B or the MP3 tracks."
+releaseNotes: "Audiobook requests can now use AudiobookBay (once switched on in Shelfmark): a Transmission torrent client runs inside the app, and the shim collects audiobooks that arrive as several files. Audiobook searches no longer list ebooks from Shelfmark's direct download. Books are now filed under /downloads/shelfmark, on the same mount as the torrents, so finished torrents are hardlinked and keep seeding."
 submitter: im28
 submission: ""
