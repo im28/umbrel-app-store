@@ -691,13 +691,15 @@ class Shim:
             else:
                 fut = self.pool.submit(self.sm.search, source, query, content_type, self.cfg.search_budget)
             futures[fut] = source
-        releases: list[dict] = []
+        by_source: dict[str, list[dict]] = {}
         done, pending = concurrent.futures.wait(futures, timeout=self.cfg.search_budget)
         for fut in done:
             try:
-                releases.extend(fut.result())
+                by_source[futures[fut]] = fut.result()
             except ShelfmarkError as e:
                 log.warning("search %s %r: %s", futures[fut], query, e)
+        # In the configured source order, not the order the sources happened to answer in.
+        releases = [r for source in self.cfg.sources for r in by_source.get(source, [])]
         for fut in pending:
             log.warning("search %s %r: over the %ss budget, skipped", futures[fut], query, self.cfg.search_budget)
         items = []

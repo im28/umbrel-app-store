@@ -173,7 +173,7 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertRegex(nzb[:4096].decode(), r"<nzb\b")
         ET.fromstring(nzb)
-        self.assertIn(shim.read_nzb(nzb)["source_id"], ("md5aaa", "libgen:abc"))
+        self.assertEqual(shim.read_nzb(nzb)["source_id"], "gutenberg:84", "results follow the configured source order")
 
     # --- SABnzbd --------------------------------------------------------------------------
     def test_connection_test_calls(self):
