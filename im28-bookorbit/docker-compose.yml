@@ -95,14 +95,14 @@ services:
     cpu_shares: 512
 
   shim:
-    image: ghcr.io/im28/umbrel-bookorbit-shim:b5cac22e4cfe9804150b2ea00bfe237ec5414317@sha256:3621e4ee7bb6a5660053a468985040e280f07c9711c53d0bed38fcefc7acf68e
+    image: ghcr.io/im28/umbrel-bookorbit-shim:a233872442d5a7cf487a22ec5aba9dfc8834a8c2@sha256:27a540e93a9529cdd79613f496b2f5e54a462bee4f1def26d674e46efd8efc44
     restart: on-failure
     user: "1000:1000"
     environment:
       SHIM_API_KEY: ${APP_BOOKORBIT_SHIM_API_KEY}
       SHELFMARK_URL: http://im28-bookorbit_shelfmark_1:8084
       SHELFMARK_API_KEY: ${APP_BOOKORBIT_SHELFMARK_API_KEY}
-      SHIM_SOURCES: standard_ebooks,gutenberg,direct_download,libgen
+      SHIM_SOURCES: standard_ebooks,gutenberg,librivox,direct_download,libgen
       SHIM_SHELFMARK_ROOT: /books
       SHIM_LOCAL_ROOT: /downloads/shelfmark
       SHIM_JOBS_DIR: /downloads/jobs
