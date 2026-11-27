@@ -669,7 +669,7 @@ class Shim:
         self.sm = shelfmark or Shelfmark(cfg.shelfmark_url, cfg.shelfmark_key)
         self.local = local if local is not None else {
             STANDARD_EBOOKS: StandardEbooks(), GUTENBERG: Gutenberg(cfg.gutendex_url)}
-        self._enabled: tuple[float, set[str]] = (0.0, set())
+        self._enabled: tuple[float, set[str]] = (float("-inf"), set())  # never read yet
         cfg.data_dir.mkdir(parents=True, exist_ok=True)
         (cfg.data_dir / "releases").mkdir(exist_ok=True)
         cfg.jobs_dir.mkdir(parents=True, exist_ok=True)
