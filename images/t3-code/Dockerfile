@@ -38,10 +38,18 @@ RUN usermod --login t3 --home /home/t3 --move-home --shell /bin/bash node \
 COPY --chmod=755 entrypoint.sh /usr/local/bin/t3-entrypoint
 COPY --chmod=755 t3-pair-url.sh /usr/local/bin/t3-pair-url
 
+# The `cua` command, for the app's Cua desktop service (docs/desktop.md in the local-umbrel repo).
+# Copied out of the image that service runs, so the client and the desktop are always one release.
+# Keep this digest equal to the `desktop` service's image in im28-t3-code/docker-compose.yml.
+COPY --from=ghcr.io/trycua/linux:24.04-slim@sha256:79046ca841ff1e7235759661f5a9b59df93f6408d25a23475238e5fa6e76d8ba \
+     /usr/local/bin/cua /usr/local/bin/cua
+COPY --chmod=755 desktop.sh /usr/local/bin/desktop
+
 ENV HOME=/home/t3 \
     LANG=en_US.UTF-8 \
     T3CODE_HOME=/home/t3/.t3 \
-    PATH=/home/t3/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    PATH=/home/t3/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    CUA_TELEMETRY=0
 
 USER 1000:1000
 WORKDIR /home/t3
