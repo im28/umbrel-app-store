@@ -95,7 +95,7 @@ services:
     cpu_shares: 512
 
   shim:
-    image: ghcr.io/im28/umbrel-bookorbit-shim:6f438d378d67410e0cb4186a17ede62e6daecb87@sha256:ec353d54c5045a20ad2d5457909d142d1c16d2f36092f9ae00bd80f80fc0be6b
+    image: ghcr.io/im28/umbrel-bookorbit-shim:b5cac22e4cfe9804150b2ea00bfe237ec5414317@sha256:3621e4ee7bb6a5660053a468985040e280f07c9711c53d0bed38fcefc7acf68e
     restart: on-failure
     user: "1000:1000"
     environment:
