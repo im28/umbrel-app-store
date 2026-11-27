@@ -1,0 +1,116 @@
+version: "3.7"
+
+# BookOrbit (library, OPDS, reading sync, Book Requests) + Postgres, with Shelfmark and a small shim
+# behind it. The shim looks like a Newznab indexer and a SABnzbd client to BookOrbit, and turns
+# searches and grabs into calls to Shelfmark or to its own public-domain sources.
+#
+# Folders under ${APP_DATA_DIR}/data/media, one filesystem, seen by BookOrbit as one mount (/media)
+# so a finished download is hardlinked into the Book Dock instead of copied:
+#   library/              the library (or a Files folder connected through folderAccess)
+#   book-dock/            BOOK_DOCK_PATH
+#   downloads/shelfmark/  Shelfmark's output (Shelfmark: /books, shim: /downloads/shelfmark)
+#   downloads/jobs/       one folder per grab (shim: /downloads/jobs; BookOrbit maps /downloads -> /media/downloads)
+
+services:
+  app_proxy:
+    environment:
+      APP_HOST: im28-bookorbit_web_1
+      APP_PORT: 3000
+      # BookOrbit has its own accounts, and e-readers call the OPDS feed and sync API directly.
+      PROXY_AUTH_ADD: "false"
+
+  web:
+    image: ghcr.io/bookorbit/bookorbit:3.10.0@sha256:507a84c08c100244c27bce68ce59670da5dc8c3bc9054dd4aea3630977c42885
+    restart: on-failure
+    init: true
+    stop_grace_period: 30s
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      POSTGRES_HOST: im28-bookorbit_db_1
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: bookorbit
+      POSTGRES_PASSWORD: ${APP_BOOKORBIT_DB_PASSWORD}
+      POSTGRES_DB: bookorbit
+      JWT_SECRET: ${APP_BOOKORBIT_JWT_SECRET}
+      # Asked for once, when the admin account is created. Shown in the dashboard as this app's password.
+      SETUP_BOOTSTRAP_TOKEN: ${APP_PASSWORD}
+      BOOK_REQUEST_ENCRYPTION_KEY: ${APP_BOOKORBIT_REQUEST_KEY}
+      APP_URL: http://${DEVICE_DOMAIN_NAME}:3370
+      PUID: "1000"
+      PGID: "1000"
+      NODE_MAX_OLD_SPACE_SIZE: "384"
+      BOOK_DOCK_PATH: /media/book-dock
+      LIBRARY_BROWSE_ROOT: /media
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ${APP_DATA_DIR}/data/app:/data
+      - ${APP_DATA_DIR}/data/media:/media
+      # Replaced by the connected Files folder when one is chosen (folderAccess "library").
+      - ${APP_DATA_DIR}/data/media/library:/media/library
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 768m
+    cpu_shares: 512
+
+  db:
+    image: pgvector/pgvector:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
+    restart: on-failure
+    stop_grace_period: 1m
+    environment:
+      POSTGRES_USER: bookorbit
+      POSTGRES_PASSWORD: ${APP_BOOKORBIT_DB_PASSWORD}
+      POSTGRES_DB: bookorbit
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - ${APP_DATA_DIR}/data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bookorbit -d bookorbit"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    mem_limit: 384m
+    cpu_shares: 512
+
+  # Not reachable from outside the app. It runs with no login of its own (AUTH_METHOD=none), and its
+  # API key acts as an admin. Open its UI through an SSH tunnel to this container if needed.
+  shelfmark:
+    image: ghcr.io/calibrain/shelfmark:1.7.2@sha256:c7d2e085e1828334653bee22fbcb2a8728bb2e2503a5c7d72601966c79510629
+    restart: on-failure
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      SHELFMARK_API_KEY: ${APP_BOOKORBIT_SHELFMARK_API_KEY}
+    volumes:
+      - ${APP_DATA_DIR}/data/shelfmark:/config
+      - ${APP_DATA_DIR}/data/media/downloads/shelfmark:/books
+    mem_limit: 1g
+    cpu_shares: 512
+
+  shim:
+    image: ghcr.io/im28/umbrel-bookorbit-shim:b5f84dd9cb9ce56f4897790dc8159d0ca53438ab@sha256:bfbb93e659078ee9606497b42b6392f9c23f972c98face112fa3adcc8015e96c
+    restart: on-failure
+    user: "1000:1000"
+    environment:
+      SHIM_API_KEY: ${APP_BOOKORBIT_SHIM_API_KEY}
+      SHELFMARK_URL: http://im28-bookorbit_shelfmark_1:8084
+      SHELFMARK_API_KEY: ${APP_BOOKORBIT_SHELFMARK_API_KEY}
+      SHIM_SOURCES: standard_ebooks,gutenberg,direct_download,libgen
+      SHIM_SHELFMARK_ROOT: /books
+      SHIM_LOCAL_ROOT: /downloads/shelfmark
+      SHIM_JOBS_DIR: /downloads/jobs
+    volumes:
+      - ${APP_DATA_DIR}/data/shim:/data
+      - ${APP_DATA_DIR}/data/media/downloads:/downloads
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 96m
+    cpu_shares: 256

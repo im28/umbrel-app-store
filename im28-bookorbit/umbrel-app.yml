@@ -1,0 +1,56 @@
+manifestVersion: 1
+id: im28-bookorbit
+category: media
+name: BookOrbit
+icon: https://cdn.jsdelivr.net/gh/im28/umbrel-app-store@main/im28-bookorbit/icon.png
+version: "3.10.0"
+tagline: Your ebook library, with book requests that download themselves
+description: >-
+  BookOrbit is a self-hosted ebook and audiobook library with a web reader, an OPDS feed, KOReader and
+  Readest reading sync, and pushes to StoryGraph, Hardcover and Readwise.
+
+
+  This package adds Book Requests that fetch books by themselves. Request a book, and BookOrbit
+  searches, downloads and files it into your library. Downloads come from Standard Ebooks and Project
+  Gutenberg (public-domain books, built in) and from Shelfmark, which runs inside this app. Shelfmark
+  ships with every source switched off, so what it adds is up to you.
+
+
+  First visit: create the admin account. BookOrbit asks for a setup token; it is the password shown
+  for this app in the Umbrel dashboard.
+
+
+  Umbrel's login is off for this app so e-readers can reach the OPDS feed
+  (http://umbrel.local:3370/api/v1/opds) and reading sync. BookOrbit's own accounts protect it.
+
+
+  The library lives in the app's storage. To keep it in a folder you can see in Files, connect one
+  under the app's folder settings.
+developer: BookOrbit, Shelfmark; packaged by im28
+website: https://bookorbit.app
+dependencies: []
+repo: https://github.com/bookorbit/bookorbit
+support: https://github.com/im28/umbrel-app-store/issues
+port: 3370
+gallery: []
+path: ""
+defaultUsername: ""
+defaultPassword: ""
+deterministicPassword: true
+folderAccess:
+  - id: library
+    name: Library
+    note: Where BookOrbit keeps your books. Leave unconnected to use the app's own storage, or connect an empty folder (or an existing library) in Files.
+    mounts:
+      - service: web
+        targetPath: /media/library
+backupIgnore:
+  - data/media/downloads/*
+  - data/media/book-dock/*
+  - data/app/cache/*
+  - data/app/tmp/*
+releaseNotes: >-
+  First release in im28's store: BookOrbit 3.10.0 with Shelfmark 1.7.2 and a small bridge that lets
+  BookOrbit's Book Requests use Shelfmark and two public-domain sources (Standard Ebooks, Project Gutenberg).
+submitter: im28
+submission: ""
