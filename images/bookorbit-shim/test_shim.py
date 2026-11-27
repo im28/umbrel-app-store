@@ -231,6 +231,13 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(self.sm.cancelled, [self.sm.queued[0]["source_id"]])
         self.assertEqual(self.sab(mode="queue")["queue"]["slots"], [])
 
+    def test_failing_public_domain_source_sits_out(self):
+        self.gb.search = lambda *a: (_ for _ in ()).throw(shim.ShelfmarkError("Gutendex: timed out"))
+        self.search()
+        self.assertNotIn("gutenberg", self.shim.active_sources())
+        self.shim._resting["gutenberg"] = time.monotonic() - 1
+        self.assertIn("gutenberg", self.shim.active_sources())
+
     def test_disabled_shelfmark_sources_are_skipped(self):
         self.sm.enabled = set()
         guids = [i.findtext("guid") for i in self.search().findall("channel/item")]

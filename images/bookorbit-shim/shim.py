@@ -76,6 +76,7 @@ class Config:
     # A job Shelfmark no longer lists (restart, STATUS_TIMEOUT) fails after this long unseen.
     lost_after: float = 900.0
     max_results: int = 100
+    rest_seconds: int = 600
 
     @classmethod
     def from_env(cls) -> Config:
@@ -670,6 +671,9 @@ class Shim:
         self.local = local if local is not None else {
             STANDARD_EBOOKS: StandardEbooks(), GUTENBERG: Gutenberg(cfg.gutendex_url)}
         self._enabled: tuple[float, set[str]] = (float("-inf"), set())  # never read yet
+        # A public-domain site that failed or ran out of time sits out for a while, so one site being
+        # down does not make every search wait for the whole budget.
+        self._resting: dict[str, float] = {}
         cfg.data_dir.mkdir(parents=True, exist_ok=True)
         (cfg.data_dir / "releases").mkdir(exist_ok=True)
         cfg.jobs_dir.mkdir(parents=True, exist_ok=True)
@@ -698,10 +702,12 @@ class Shim:
                 by_source[futures[fut]] = fut.result()
             except ShelfmarkError as e:
                 log.warning("search %s %r: %s", futures[fut], query, e)
+                self._rest(futures[fut])
         # In the configured source order, not the order the sources happened to answer in.
         releases = [r for source in self.cfg.sources for r in by_source.get(source, [])]
         for fut in pending:
             log.warning("search %s %r: over the %ss budget, skipped", futures[fut], query, self.cfg.search_budget)
+            self._rest(futures[fut])
         items = []
         seen = set()
         for release in releases[: self.cfg.max_results]:
@@ -726,7 +732,14 @@ class Shim:
             except ShelfmarkError as e:
                 log.warning("could not read Shelfmark's sources: %s", e)
                 self._enabled = (time.monotonic(), set())
-        return [s for s in self.cfg.sources if s in self.local or s in self._enabled[1]]
+        now = time.monotonic()
+        return [s for s in self.cfg.sources
+                if (s in self.local and self._resting.get(s, float("-inf")) <= now) or s in self._enabled[1]]
+
+    def _rest(self, source: str) -> None:
+        if source in self.local:
+            self._resting[source] = time.monotonic() + self.cfg.rest_seconds
+            log.info("%s sits out searches for %ds", source, self.cfg.rest_seconds)
 
     def nzb(self, rid: str) -> str | None:
         if not re.fullmatch(r"[a-f0-9]{40}", rid):
