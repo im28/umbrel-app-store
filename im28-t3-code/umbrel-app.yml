@@ -4,7 +4,7 @@ category: developer
 name: T3 Code
 icon: https://cdn.jsdelivr.net/gh/im28/umbrel-app-store@main/im28-t3-code/icon.png
 # The package version. T3 Code itself updates from the T3 apps, so it is not pinned here.
-version: "1.1.0"
+version: "1.2.0"
 tagline: Run Claude Code agents on your Umbrel and talk to them from anywhere
 description: >-
   T3 Code runs coding agents such as Claude Code on a machine that stays on, and lets you
@@ -28,6 +28,13 @@ description: >-
   ~/projects) and nothing else on the Umbrel.
 
 
+  Desktop: the app also runs a Linux desktop with Chromium (made by Cua) that agents use as a
+  real browser. Watch it or take over by asking an agent for a link, or by running "desktop link"
+  in a T3 Code terminal, and opening that link in the T3 app's browser panel. Sign in to sites
+  there once and agents can use those sign-ins. The desktop is reachable only from the T3 Code
+  container and paired T3 apps. It uses about 200 MB idle and up to 1.5 GB with browsers open.
+
+
   Optional: plug an Android phone with USB debugging into the Umbrel and agents can drive it
   with "adb". Accept the "Allow USB debugging" prompt on the phone once.
 developer: T3 Tools (T3 Code), packaged by im28
@@ -48,6 +55,10 @@ backupIgnore:
   - data/.local/share/claude/versions/*
   - data/.cache/*
   - data/.npm/*
-releaseNotes: "Agents can now drive an Android phone plugged into the Umbrel by USB: the image includes adb, and a small adb service owns the USB link so the agent container stays unprivileged."
+  # The desktop's caches. Its browser profiles (sign-ins) are kept.
+  - desktop/home/.cache/*
+  - desktop/home/.local/state/cua-driver/browser-profiles/*/Default/Cache/*
+  - desktop/home/.local/state/cua-driver/browser-profiles/*/Default/Code Cache/*
+releaseNotes: "Adds a Linux desktop with Chromium (Cua) that agents use as a real browser. Watch it or take over from the T3 app's browser panel with a link from \"desktop link\". Sign-ins you make there stay for the agents. Uses about 200 MB idle, up to 1.5 GB with browsers open."
 submitter: im28
 submission: ""
