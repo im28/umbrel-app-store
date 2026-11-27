@@ -306,5 +306,170 @@ class StandardEbooksParseTest(unittest.TestCase):
             "leo-tolstoy_war-and-peace_louise-maude_aylmer-maude.epub?source=download"))
 
 
+
+# Internet Archive answers, trimmed from the real ones for these items on 2026-11-27.
+IA_SEARCH = {"response": {"numFound": 5, "docs": [
+    {"identifier": "sisterrosa_0710_librivox", "title": "Sister Rosa: A Ballad", "creator": "Percy Bysshe Shelley",
+     "language": "eng", "downloads": 65513},
+    {"identifier": "frankenstein_1107_librivox", "title": "Frankenstein", "creator": "Mary Shelley",
+     "language": "eng", "downloads": 651333},
+    {"identifier": "frankenstein_4_2010_librivox", "title": "Frankenstein: or, the Modern Prometheus (Version 4)",
+     "creator": "Mary Wollstonecraft Shelley", "language": "eng", "downloads": 137790},
+    {"identifier": "elvampiro_2009_librivox", "title": "El Vampiro", "creator": "John William Polidori",
+     "language": "spa", "downloads": 154722},
+    {"identifier": "../etc", "title": "Frankenstein", "creator": "Mary Shelley", "language": "eng", "downloads": 9},
+]}}
+IA_META = {
+    # One M4B: that is the release.
+    "frankenstein_1107_librivox": {"files": [
+        {"name": "FrankensteinV3_64kb_librivox.m4b", "format": "Audiobook", "size": "217200000"},
+        {"name": "frankenstein_01_shelley_64kb.mp3", "format": "64Kbps MP3", "size": "9000000"},
+        {"name": "frankenstein_00_shelley_64kb.mp3", "format": "64Kbps MP3", "size": "8000000"},
+    ]},
+    # Two M4B parts: the 64 kbps MP3 tracks instead, in order.
+    "frankenstein_4_2010_librivox": {"files": [
+        {"name": "Frankenstein_part1_librivox.m4b", "format": "Audiobook", "size": "150000000"},
+        {"name": "Frankenstein_part2_librivox.m4b", "format": "Audiobook", "size": "140000000"},
+        {"name": "frankenstein_02_shelley_64kb.mp3", "format": "64Kbps MP3", "size": "300"},
+        {"name": "frankenstein_01_shelley_64kb.mp3", "format": "64Kbps MP3", "size": "200"},
+        {"name": "frankenstein_01_shelley.mp3", "format": "VBR MP3", "size": "999"},
+        {"name": "frankenstein_03_shelley_64kb.mp3", "format": "64Kbps MP3", "size": "100"},
+    ]},
+}
+MP3 = b"ID3\x04\x00" + b"\x00" * 95
+M4B = b"\x00\x00\x00\x20ftypM4B " + b"\x00" * 88
+
+
+def fake_archive(url, timeout, method="GET"):
+    if url.startswith(shim.LibriVox.SEARCH):
+        return io.BytesIO(json.dumps(IA_SEARCH).encode())
+    if url.startswith(shim.LibriVox.META):
+        return io.BytesIO(json.dumps(IA_META[url[len(shim.LibriVox.META):]]).encode())
+    if url.startswith(shim.LibriVox.DOWNLOAD):
+        if "broken" in url:
+            return io.BytesIO(b"<html>Item not available</html>")
+        return io.BytesIO(M4B if url.endswith(".m4b") else MP3)
+    raise AssertionError(f"unexpected URL {url}")
+
+
+class LibriVoxTest(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(shim.Gutenberg, "_open", side_effect=fake_archive)
+        self.opened = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.lv = shim.LibriVox()
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def test_search_keeps_matching_items_and_picks_a_format(self):
+        releases = self.lv.search("Frankenstein Mary Wollstonecraft Shelley", "audiobook", 5)
+        self.assertEqual([r["source_id"] for r in releases],
+                         ["librivox:frankenstein_4_2010_librivox", "librivox:frankenstein_1107_librivox"],
+                         "best word match first; other Shelleys, other books and odd identifiers dropped")
+        parts, single = releases
+        self.assertEqual(parts["format"], "mp3")
+        self.assertEqual(parts["files"], ["frankenstein_01_shelley_64kb.mp3", "frankenstein_02_shelley_64kb.mp3",
+                                          "frankenstein_03_shelley_64kb.mp3"])
+        self.assertEqual(parts["size_bytes"], 600)
+        self.assertEqual(single["format"], "m4b")
+        self.assertEqual(single["files"], ["FrankensteinV3_64kb_librivox.m4b"])
+        self.assertEqual(single["language"], "en")
+        self.assertEqual(single["extra"]["author"], "Mary Shelley")
+        self.assertEqual(single["content_type"], "audiobook")
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.opened.call_args_list[0].args[0]).query)["q"][0]
+        self.assertIn("collection:librivoxaudio", query)
+
+    def test_long_title_falls_back_to_title_words(self):
+        queries = []
+
+        def archive(url, timeout, method="GET"):
+            if url.startswith(shim.LibriVox.SEARCH):
+                q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["q"][0]
+                queries.append(q)
+                if " AND (title:" in q and "creator:" in q:  # the strict query: nothing has every word
+                    return io.BytesIO(b'{"response": {"docs": []}}')
+            return fake_archive(url, timeout, method)
+
+        self.opened.side_effect = archive
+        releases = self.lv.search("Frankenstein or The Modern Prometheus Mary Wollstonecraft Shelley", "audiobook", 5)
+        self.assertEqual(len(queries), 2)
+        self.assertIn("title:(frankenstein OR modern OR prometheus", queries[1])
+        self.assertEqual([r["source_id"] for r in releases],
+                         ["librivox:frankenstein_4_2010_librivox", "librivox:frankenstein_1107_librivox"],
+                         "full title first; the short one has 3 of 6 words, enough; Sister Rosa has 1")
+
+    def test_ebook_and_isbn_searches_are_not_audiobooks(self):
+        self.assertEqual(self.lv.search("Frankenstein Mary Shelley", "ebook", 5), [])
+        self.assertEqual(self.lv.search("9780141439471", "audiobook", 5), [])
+        self.opened.assert_not_called()
+
+    def test_download_single_m4b_is_named_after_the_book(self):
+        release = next(r for r in self.lv.search("Frankenstein Mary Shelley", "audiobook", 5)
+                       if r["source_id"] == "librivox:frankenstein_1107_librivox")
+        self.lv.download(release, self.tmp / "job")
+        self.assertEqual([f.name for f in (self.tmp / "job").iterdir()], ["Mary Shelley - Frankenstein.m4b"])
+
+    def test_download_tracks_keep_their_names(self):
+        release = self.lv.search("Frankenstein Mary Wollstonecraft Shelley", "audiobook", 5)[0]
+        self.lv.download(release, self.tmp / "job")
+        self.assertEqual(sorted(f.name for f in (self.tmp / "job").iterdir()), release["files"])
+
+    def test_error_page_instead_of_audio_fails_and_leaves_nothing(self):
+        release = {"source": "librivox", "source_id": "librivox:x_librivox", "title": "X", "files": ["broken_64kb.mp3"]}
+        with self.assertRaises(OSError):
+            self.lv.download(release, self.tmp / "job")
+        self.assertEqual(list((self.tmp / "job").iterdir()), [])
+
+    def test_bad_identifier_or_file_is_refused(self):
+        with self.assertRaises(OSError):
+            self.lv.download({"source_id": "librivox:../etc", "title": "X", "files": ["a.mp3"]}, self.tmp / "a")
+        with self.assertRaises(OSError):
+            self.lv.download({"source_id": "librivox:ok_librivox", "title": "X", "files": ["run.sh"]}, self.tmp / "b")
+
+
+class AudiobookFlowTest(unittest.TestCase):
+    """An audiobook request end to end: Newznab search in category 3030, grab, local download, history."""
+
+    get, sab, search, addfile, tearDown = ShimTest.get, ShimTest.sab, ShimTest.search, ShimTest.addfile, ShimTest.tearDown
+
+    def setUp(self):
+        patcher = mock.patch.object(shim.Gutenberg, "_open", side_effect=fake_archive)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.tmp = Path(tempfile.mkdtemp())
+        self.cfg = shim.Config(api_key=KEY, sources=["gutenberg", "librivox", "libgen"], shelfmark_url="http://unused",
+                               shelfmark_key="x", data_dir=self.tmp / "data", local_root=self.tmp / "sm",
+                               jobs_dir=self.tmp / "jobs", search_budget=2.0)
+        self.sm = FakeShelfmark(self.cfg.local_root)
+        self.sm.search = lambda source, query, content_type, timeout: []
+        self.shim = shim.Shim(self.cfg, self.sm, {"gutenberg": FakeGutenberg(), "librivox": shim.LibriVox()})
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), shim.make_handler(self.shim))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def test_audiobook_search_grab_and_import(self):
+        items = self.search("Frankenstein Mary Wollstonecraft Shelley", cat="3030").findall("channel/item")
+        self.assertEqual([i.findtext("category") for i in items], ["3030", "3030"])
+        ns = {"newznab": "http://www.newznab.com/DTD/2010/feeds/attributes/"}
+        attrs = {a.get("name"): a.get("value") for a in items[0].findall("newznab:attr", ns)}
+        self.assertEqual((attrs["format"], attrs["files"], attrs["size"]), ("mp3", "3", "600"))
+        self.assertEqual([i.findtext("guid") for i in self.search("Frankenstein Mary Shelley").findall("channel/item")],
+                         ["shelfmark:gutenberg:gutenberg:84"], "an ebook search never offers audiobooks")
+
+        u = urllib.parse.urlsplit(items[0].findtext("link"))
+        status, nzb = self.get(u.path, **dict(urllib.parse.parse_qsl(u.query)))
+        self.assertTrue(self.addfile(nzb, cat="audiobooks", name=OWNED + "Frankenstein")["status"])
+        self.assertEqual(self.sm.queued, [], "LibriVox grabs must not go to Shelfmark")
+        hist = []
+        for _ in range(100):
+            hist = self.sab(mode="history")["history"]["slots"]
+            if hist:
+                break
+            time.sleep(0.05)
+        self.assertEqual(hist[0]["status"], "Completed", hist)
+        storage = Path(hist[0]["storage"])
+        self.assertEqual(len(list(storage.iterdir())), 3)
+        self.assertEqual(hist[0]["bytes"], 3 * len(MP3), "size is the whole folder")
+
+
 if __name__ == "__main__":
     unittest.main()

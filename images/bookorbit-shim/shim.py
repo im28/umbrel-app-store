@@ -4,7 +4,8 @@ BookOrbit's Book Requests can search Newznab indexers and send grabs to SABnzbd.
 speaks both protocols on one `/api` endpoint and turns them into Shelfmark API calls:
 
   t=caps / t=search      -> GET  /api/releases?source=<s>&query=...   (each enabled source in parallel)
-                            plus the shim's own public-domain sources: Standard Ebooks, Project Gutenberg
+                            plus the shim's own public-domain sources: Standard Ebooks, Project Gutenberg,
+                            and LibriVox for audiobooks
   NZB link (/nzb/<id>)   -> a tiny NZB that carries the Shelfmark release, not Usenet segments
   mode=addfile           -> POST /api/releases/download with that release
   mode=queue / history   -> GET  /api/status, mapped onto SABnzbd slots
@@ -61,9 +62,10 @@ class Config:
     api_key: str
     shelfmark_url: str
     shelfmark_key: str
-    # "standard_ebooks" and "gutenberg" (public-domain books) are handled by the shim itself; every
-    # other name is a Shelfmark release source, searched only while Shelfmark has it enabled.
-    sources: list[str] = field(default_factory=lambda: ["standard_ebooks", "gutenberg", "direct_download", "libgen"])
+    # "standard_ebooks", "gutenberg" (public-domain books) and "librivox" (public-domain audiobooks) are
+    # handled by the shim itself; every other name is a Shelfmark release source, searched only while
+    # Shelfmark has it enabled.
+    sources: list[str] = field(default_factory=lambda: ["standard_ebooks", "gutenberg", "librivox", "direct_download", "libgen"])
     gutendex_url: str = "https://gutendex.com"
     search_budget: float = 17.0
     data_dir: Path = Path("/data")
@@ -90,7 +92,7 @@ class Config:
             api_key=need("SHIM_API_KEY"),
             shelfmark_url=env.get("SHELFMARK_URL", "http://shelfmark:8084").rstrip("/"),
             shelfmark_key=need("SHELFMARK_API_KEY"),
-            sources=[s.strip() for s in env.get("SHIM_SOURCES", "standard_ebooks,gutenberg,direct_download,libgen").split(",") if s.strip()],
+            sources=[s.strip() for s in env.get("SHIM_SOURCES", "standard_ebooks,gutenberg,librivox,direct_download,libgen").split(",") if s.strip()],
             gutendex_url=env.get("SHIM_GUTENDEX_URL", "https://gutendex.com").rstrip("/"),
             search_budget=float(env.get("SHIM_SEARCH_BUDGET", "17")),
             data_dir=Path(env.get("SHIM_DATA_DIR", "/data")),
@@ -165,6 +167,7 @@ class Shelfmark:
 
 GUTENBERG = "gutenberg"
 STANDARD_EBOOKS = "standard_ebooks"
+LIBRIVOX = "librivox"
 USER_AGENT = "bookorbit-shelfmark-shim/0.2 (+https://github.com/im28/umbrel-app-store)"
 
 
@@ -287,20 +290,182 @@ def _add_sizes(releases: list[dict]) -> None:
         list(pool.map(head, releases[:8]))
 
 
-def _download_epub(release: dict, dest_dir: Path) -> Path:
-    dest_dir.mkdir(parents=True, exist_ok=True)
+def _book_stem(release: dict) -> str:
     author = extra(release, "author")
-    stem = safe_dir_name(" - ".join(p for p in [author, release.get("title")] if p) or release["source_id"])
-    dest = dest_dir / f"{stem[:150]}.epub"
-    tmp = dest.with_suffix(".part")
-    with Gutenberg._open(release["download_url"], 120) as resp, open(tmp, "wb") as out:
+    return safe_dir_name(" - ".join(p for p in [author, release.get("title")] if p) or release["source_id"])[:150]
+
+
+def _fetch(url: str, dest: Path, looks_right: Any, what: str) -> None:
+    """Download to `dest` through a .part file; `looks_right(first 16 bytes)` rejects error pages."""
+    tmp = dest.with_name(dest.name + ".part")
+    with Gutenberg._open(url, 120) as resp, open(tmp, "wb") as out:
         shutil.copyfileobj(resp, out)
     with open(tmp, "rb") as f:
-        if f.read(2) != b"PK":  # an EPUB is a zip; anything else is an error page
+        if not looks_right(f.read(16)):
             tmp.unlink()
-            raise OSError("the server did not return an EPUB")
+            raise OSError(f"the server did not return {what}")
     tmp.replace(dest)
+
+
+def _download_epub(release: dict, dest_dir: Path) -> Path:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / f"{_book_stem(release)}.epub"
+    # An EPUB is a zip; anything else is an error page.
+    _fetch(release["download_url"], dest, lambda head: head[:2] == b"PK", "an EPUB")
     return dest
+
+
+def _looks_like_audio(head: bytes) -> bool:
+    """MP4/M4B ('ftyp' box at offset 4) or MP3 (ID3 tag, or a bare frame sync)."""
+    return head[4:8] == b"ftyp" or head[:3] == b"ID3" or (len(head) > 1 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0)
+
+
+# Internet Archive language codes -> the two-letter codes the other sources use.
+IA_LANGUAGES = {"eng": "en", "spa": "es", "ger": "de", "deu": "de", "fre": "fr", "fra": "fr", "ita": "it",
+                "dut": "nl", "nld": "nl", "por": "pt", "rus": "ru", "chi": "zh", "zho": "zh", "jpn": "ja",
+                "pol": "pl", "swe": "sv", "fin": "fi", "dan": "da", "nor": "no", "gre": "el", "ell": "el",
+                "lat": "la", "heb": "he", "hun": "hu", "cze": "cs", "ces": "cs", "tur": "tr", "ara": "ar"}
+STOPWORDS = {"a", "an", "and", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"}
+IA_IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+
+
+class LibriVox:
+    """LibriVox: public-domain audiobooks read by volunteers. Every recording is an item in the Internet
+    Archive's `librivoxaudio` collection, which has full-text search; the LibriVox API itself only does
+    anchored title lookups, and BookOrbit sends one "title author" string.
+
+    A release is one item: its single M4B (one file with chapters) when it has exactly one, otherwise its
+    64 kbps MP3 tracks. Long books split their M4B into parts, sometimes at mixed bitrates, while the MP3
+    set is complete and in order in every item. BookOrbit imports a folder of tracks as one audiobook."""
+
+    SEARCH = "https://archive.org/advancedsearch.php"
+    META = "https://archive.org/metadata/"
+    DOWNLOAD = "https://archive.org/download/"
+
+    def __init__(self, max_items: int = 8):
+        self.max_items = max_items
+
+    @staticmethod
+    def _words(text: str) -> list[str]:
+        return [w for w in re.findall(r"[^\W_]+", text.lower()) if w not in STOPWORDS]
+
+    @staticmethod
+    def _first(value: Any) -> str:
+        if isinstance(value, list):
+            value = value[0] if value else ""
+        return str(value or "").strip()
+
+    def _json(self, url: str, timeout: float) -> Any:
+        with Gutenberg._open(url, timeout) as resp:
+            return json.loads(resp.read())
+
+    def search(self, query: str, content_type: str, timeout: float) -> list[dict]:
+        if content_type != "audiobook" or ISBN_RE.match(query):
+            return []
+        words = list(dict.fromkeys(self._words(query)))
+        if not words:
+            return []
+        # First every word in the title or the author; a long title ("Frankenstein or the Modern
+        # Prometheus") that a recording shortens finds nothing that way, so then any word of the title
+        # (author names alone match hundreds of items), filtered below.
+        strict = " AND ".join(f"(title:{w} OR creator:{w})" for w in words)
+        loose = "title:(" + " OR ".join(words) + ")"
+        docs = []
+        for clause in (strict, loose):
+            docs = self._pick(self._query(clause, timeout), words)
+            if docs:
+                break
+        meta_timeout = min(timeout, 8.0)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            releases = list(pool.map(lambda d: self._release(d, meta_timeout), docs))
+        return [r for r in releases if r]
+
+    def _query(self, clause: str, timeout: float) -> list[dict]:
+        params = [("q", f"collection:librivoxaudio AND ({clause})"),
+                  *(("fl[]", f) for f in ("identifier", "title", "creator", "language", "downloads")),
+                  ("rows", "50"), ("output", "json")]
+        try:
+            data = self._json(f"{self.SEARCH}?{urllib.parse.urlencode(params)}", timeout)
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+            raise ShelfmarkError(f"LibriVox: {e}") from None
+        return ((data.get("response") or {}).get("docs") or []) if isinstance(data, dict) else []
+
+    def _pick(self, docs: list[dict], words: list[str]) -> list[dict]:
+        """Items that carry at least half of the words, one of them in the title; best match first."""
+        wanted = set(words)
+        need = max(1, -(-len(wanted) // 2))
+        scored = []
+        for doc in docs:
+            title = self._first(doc.get("title"))
+            creator = ", ".join(doc["creator"]) if isinstance(doc.get("creator"), list) else self._first(doc.get("creator"))
+            hits = len(wanted & set(self._words(f"{title} {creator}")))
+            if hits >= need and wanted & set(self._words(title)) and IA_IDENTIFIER_RE.match(str(doc.get("identifier") or "")):
+                scored.append((hits, int(doc.get("downloads") or 0), doc))
+        scored.sort(key=lambda x: (-x[0], -x[1]))
+        return [doc for _, _, doc in scored[: self.max_items]]
+
+    def _files(self, identifier: str, timeout: float) -> tuple[str, list[dict]] | None:
+        meta = self._json(self.META + identifier, timeout)
+        files = [f for f in (meta.get("files") or []) if isinstance(f, dict) and f.get("name")]
+        m4b = [f for f in files if str(f["name"]).lower().endswith(".m4b")]
+        if len(m4b) == 1:
+            return "m4b", m4b
+        mp3 = sorted((f for f in files if f.get("format") == "64Kbps MP3"), key=lambda f: str(f["name"]))
+        return ("mp3", mp3) if mp3 else None
+
+    def _release(self, doc: dict, timeout: float) -> dict | None:
+        identifier = str(doc["identifier"])
+        try:
+            found = self._files(identifier, timeout)
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError, AttributeError):
+            return None
+        if not found:
+            return None
+        fmt, files = found
+        creator = ", ".join(doc["creator"]) if isinstance(doc.get("creator"), list) else self._first(doc.get("creator"))
+        code = self._first(doc.get("language")).lower()
+        language = IA_LANGUAGES.get(code, code or None)
+        size = 0
+        for f in files:
+            try:
+                size += int(f.get("size") or 0)
+            except ValueError:
+                pass
+        return {
+            "source": LIBRIVOX,
+            "source_id": f"librivox:{identifier}",
+            "title": self._first(doc.get("title")),
+            "format": fmt,
+            "language": language,
+            "size_bytes": size or None,
+            "files": [str(f["name"]) for f in files],
+            "info_url": f"https://archive.org/details/{identifier}",
+            "indexer": "LibriVox",
+            "content_type": "audiobook",
+            "extra": {"author": creator or None, "language": language},
+        }
+
+    def download(self, release: dict, dest_dir: Path) -> Path:
+        identifier = str(release["source_id"]).split(":", 1)[1]
+        if not IA_IDENTIFIER_RE.match(identifier):
+            raise OSError(f"not an Internet Archive identifier: {identifier!r}")
+        names = [str(n) for n in release.get("files") or []]
+        if not names:
+            found = self._files(identifier, 30)
+            names = [str(f["name"]) for f in found[1]] if found else []
+        if not names:
+            raise OSError("this LibriVox item has no MP3 or M4B files")
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        stem = _book_stem(release)
+        for name in names:
+            suffix = Path(name).suffix.lower()
+            if suffix not in (".mp3", ".m4b"):
+                raise OSError(f"unexpected file in the release: {name!r}")
+            # One file is named after the book; tracks keep their own (ordered) names.
+            target = dest_dir / (f"{stem}{suffix}" if len(names) == 1 else safe_dir_name(Path(name).name))
+            url = f"{self.DOWNLOAD}{urllib.parse.quote(identifier)}/{urllib.parse.quote(name)}"
+            _fetch(url, target, _looks_like_audio, "an audio file")
+        return dest_dir
 
 
 # --------------------------------------------------------------------------------------------
@@ -383,7 +548,8 @@ def release_item(release: dict, link: str, category: str) -> str:
         display += f" [{fmt}]"
     guid = f"shelfmark:{release.get('source')}:{release.get('source_id')}"
     attrs = [("category", category), ("size", size), ("format", fmt), ("author", author), ("booktitle", book_title),
-             ("language", language), ("isbn", extra(release, "isbn")), ("files", 1), ("year", year)]
+             ("language", language), ("isbn", extra(release, "isbn")), ("files", len(release.get("files") or []) or 1),
+             ("year", year)]
     parts = [
         "<item>",
         f"<title>{escape(display)}</title>",
@@ -511,7 +677,8 @@ class Jobs:
             self.save()
         dest_dir = self.cfg.jobs_dir / safe_dir_name(job["name"])
         try:
-            path = self.local[job["source"]].download(job["release"], dest_dir)
+            self.local[job["source"]].download(job["release"], dest_dir)
+            size = sum(f.stat().st_size for f in dest_dir.iterdir() if f.is_file())
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             with self.lock:
                 job.update(state="failed", fail_message=f"Download failed: {e}", completed=time.time())
@@ -519,10 +686,9 @@ class Jobs:
             log.warning("%s %s failed: %s", job["source"], job["task_id"], e)
             return
         with self.lock:
-            job.update(state="completed", progress=100.0, storage=str(dest_dir), size=path.stat().st_size,
-                       completed=time.time())
+            job.update(state="completed", progress=100.0, storage=str(dest_dir), size=size, completed=time.time())
             self.save()
-        log.info("completed %s -> %s (%d bytes)", job["task_id"], dest_dir, path.stat().st_size)
+        log.info("completed %s -> %s (%d bytes)", job["task_id"], dest_dir, size)
 
     def refresh(self) -> None:
         with self.lock:
@@ -672,7 +838,7 @@ class Shim:
         self.cfg = cfg
         self.sm = shelfmark or Shelfmark(cfg.shelfmark_url, cfg.shelfmark_key)
         self.local = local if local is not None else {
-            STANDARD_EBOOKS: StandardEbooks(), GUTENBERG: Gutenberg(cfg.gutendex_url)}
+            STANDARD_EBOOKS: StandardEbooks(), GUTENBERG: Gutenberg(cfg.gutendex_url), LIBRIVOX: LibriVox()}
         self._enabled: tuple[float, set[str]] = (float("-inf"), set())  # never read yet
         # A public-domain site that failed or ran out of time sits out for a while, so one site being
         # down does not make every search wait for the whole budget.
