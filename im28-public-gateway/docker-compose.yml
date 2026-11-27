@@ -1,0 +1,61 @@
+version: "3.7"
+
+# Public Gateway: every service reachable from the internet, each on its own Tailscale node with its own tag
+# and a Funnel limited to a few paths. The umbrel node itself never runs Funnel.
+
+services:
+  app_proxy:
+    environment:
+      APP_HOST: im28-public-gateway_photos_1
+      APP_PORT: 3000
+
+  # Immich Public Proxy: answers only /share/* links created in Immich.
+  photos:
+    image: alangrainger/immich-public-proxy:4.1.2@sha256:d6480d1e6beb3da661cb895e1b368340df48904ecbfe53ece2d5da343e78b857
+    restart: on-failure
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges
+    environment:
+      IMMICH_URL: http://immich_server_1:2283
+      PUBLIC_BASE_URL: https://photos.tail31cf64.ts.net
+    volumes:
+      - ${APP_DATA_DIR}/config.json:/app/config.json:ro
+
+  # https://photos.<tailnet>.ts.net → /share/ only.
+  tailscale-photos:
+    image: tailscale/tailscale:v1.104.7@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4
+    restart: on-failure
+    environment:
+      TS_HOSTNAME: photos
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_AUTHKEY: file:/var/lib/tailscale/authkey
+      # Log in only when there is no saved state, so the one-time key file can be deleted after first boot.
+      TS_AUTH_ONCE: "true"
+      TS_EXTRA_ARGS: --advertise-tags=tag:photos-public
+      TS_SERVE_CONFIG: /config/serve.json
+    volumes:
+      - ${APP_DATA_DIR}/data/tailscale-photos:/var/lib/tailscale
+      - ${APP_DATA_DIR}/serve-photos.json:/config/serve.json:ro
+    depends_on:
+      - photos
+
+  # https://books.<tailnet>.ts.net → BookOrbit's reading paths only: the OPDS catalog (Basic auth with an
+  # OPDS user) and KOReader/Readest sync (KOReader credentials). The web UI, login and other APIs stay private.
+  tailscale-books:
+    image: tailscale/tailscale:v1.104.7@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4
+    restart: on-failure
+    environment:
+      TS_HOSTNAME: books
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_AUTHKEY: file:/var/lib/tailscale/authkey
+      TS_AUTH_ONCE: "true"
+      TS_EXTRA_ARGS: --advertise-tags=tag:books-public
+      TS_SERVE_CONFIG: /config/serve.json
+    volumes:
+      - ${APP_DATA_DIR}/data/tailscale-books:/var/lib/tailscale
+      - ${APP_DATA_DIR}/serve-books.json:/config/serve.json:ro

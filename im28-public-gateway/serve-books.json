@@ -1,0 +1,12 @@
+{
+  "TCP": { "443": { "HTTPS": true } },
+  "Web": {
+    "${TS_CERT_DOMAIN}:443": {
+      "Handlers": {
+        "/api/v1/opds": { "Proxy": "http://im28-bookorbit_web_1:3000/api/v1/opds" },
+        "/api/v1/koreader": { "Proxy": "http://im28-bookorbit_web_1:3000/api/v1/koreader" }
+      }
+    }
+  },
+  "AllowFunnel": { "${TS_CERT_DOMAIN}:443": true }
+}
