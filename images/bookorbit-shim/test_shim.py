@@ -15,6 +15,9 @@ import xml.etree.ElementTree as ET
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+import io
+from unittest import mock
+
 import shim
 
 KEY = "test-key"
@@ -272,6 +275,35 @@ class ShimTest(unittest.TestCase):
         self.grab_first()
         again = shim.Shim(self.cfg, self.sm, {"gutenberg": self.gb})
         self.assertEqual(len(again.jobs.snapshot()), 1)
+
+
+SE_PAGE = b"""<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><body><ol class="ebooks-list grid">
+<li typeof="schema:Book" about="/ebooks/george-orwell/nineteen-eighty-four" class="ribbon not-pd">
+ <p><a href="/ebooks/george-orwell/nineteen-eighty-four" property="schema:url"><span property="schema:name">Nineteen Eighty-Four</span></a></p>
+ <p class="author" typeof="schema:Person" property="schema:author" resource="/ebooks/george-orwell"><a property="schema:url"><span property="schema:name">George Orwell</span></a></p>
+</li>
+<li typeof="schema:Book" about="/ebooks/leo-tolstoy/war-and-peace/louise-maude_aylmer-maude">
+ <p><a property="schema:url"><span property="schema:name">War and Peace</span></a></p>
+ <p class="author" typeof="schema:Person" property="schema:author"><a property="schema:url"><span property="schema:name">Leo Tolstoy</span></a></p>
+</li>
+</ol></body></html>"""
+
+
+class StandardEbooksParseTest(unittest.TestCase):
+    """Markup copied from standardebooks.org on 2026-11-27."""
+
+    def test_parses_books_and_skips_not_yet_public_domain(self):
+        with mock.patch.object(shim.Gutenberg, "_open", return_value=io.BytesIO(SE_PAGE)), \
+             mock.patch.object(shim, "_add_sizes"):
+            releases = shim.StandardEbooks().search("tolstoy orwell", "ebook", 5)
+        self.assertEqual([r["title"] for r in releases], ["War and Peace"])
+        r = releases[0]
+        self.assertEqual(r["extra"]["author"], "Leo Tolstoy")
+        self.assertEqual(r["source_id"], "se:leo-tolstoy/war-and-peace/louise-maude_aylmer-maude")
+        self.assertTrue(r["download_url"].endswith(
+            "/ebooks/leo-tolstoy/war-and-peace/louise-maude_aylmer-maude/downloads/"
+            "leo-tolstoy_war-and-peace_louise-maude_aylmer-maude.epub?source=download"))
 
 
 if __name__ == "__main__":

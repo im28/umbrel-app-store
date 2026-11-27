@@ -242,6 +242,9 @@ class StandardEbooks:
             path = li.get("about") or ""
             if li.get("typeof") != "schema:Book" or not path.startswith("/ebooks/"):
                 continue
+            # "not-pd" marks a placeholder for a book that is not public domain yet: nothing to download.
+            if "not-pd" in (li.get("class") or "").split():
+                continue
             title = next((el.text for el in li.iter(f"{self._H}span") if el.get("property") == "schema:name"), None)
             authors = [
                 "".join(span.itertext()).strip()
