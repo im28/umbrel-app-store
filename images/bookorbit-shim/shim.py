@@ -4,7 +4,11 @@ BookOrbit's Book Requests can search Newznab indexers and send grabs to SABnzbd.
 speaks both protocols on one `/api` endpoint and turns them into Shelfmark API calls:
 
   t=caps / t=search      -> GET  /api/releases?source=<s>&query=...   (each enabled source in parallel)
-                            plus the shim's own public-domain sources: Standard Ebooks, Project Gutenberg,
+                            for sources whose search results are releases (direct_download, libgen); any
+                            other source (AudiobookBay, ...) is asked through Shelfmark's manual search
+                            (provider=manual&manual_query=...). A source is only asked for a kind of book
+                            it supports (AudiobookBay: audiobooks only; direct_download: ebooks only).
+                            Plus the shim's own public-domain sources: Standard Ebooks, Project Gutenberg,
                             and LibriVox for audiobooks
   NZB link (/nzb/<id>)   -> a tiny NZB that carries the Shelfmark release, not Usenet segments
   mode=addfile           -> POST /api/releases/download with that release
@@ -12,8 +16,9 @@ speaks both protocols on one `/api` endpoint and turns them into Shelfmark API c
   mode=*&name=delete     -> DELETE /api/download/<id>/cancel, and forget the job
 
 A finished book is hardlinked (or copied) out of Shelfmark's folder into
-<JOBS_DIR>/<job name>/, and that folder is what history reports as `storage`. BookOrbit maps the
-shim's path onto its own with a download-client path mapping.
+<JOBS_DIR>/<job name>/, and that folder is what history reports as `storage`. A book that finished as
+several files (a torrent of MP3 tracks) lands in one folder of Shelfmark's; the whole folder is taken.
+BookOrbit maps the shim's path onto its own with a download-client path mapping.
 
 Standard library only, so the container is just python:3-alpine with this file mounted.
 """
@@ -55,6 +60,14 @@ SIZE_RE = re.compile(r"^\s*([\d.,]+)\s*([KMGT]?i?B)\s*$", re.I)
 SIZE_UNITS = {"b": 1, "kb": 1024, "kib": 1024, "mb": 1024**2, "mib": 1024**2, "gb": 1024**3, "gib": 1024**3, "tb": 1024**4}
 # Newznab categories: 7000 Books, 7020 Books/Ebook, 3030 Audio/Audiobook.
 AUDIOBOOK_CATS = {"3030"}
+# "standard_ebooks", "gutenberg" (public-domain books) and "librivox" (public-domain audiobooks) are
+# handled by the shim itself; every other name is a Shelfmark release source, searched only while
+# Shelfmark has it enabled and for the kinds of book it supports.
+DEFAULT_SOURCES = "standard_ebooks,gutenberg,librivox,direct_download,libgen,audiobookbay"
+
+
+def split_list(value: str) -> list[str]:
+    return [s.strip() for s in value.split(",") if s.strip()]
 
 
 @dataclass
@@ -62,10 +75,7 @@ class Config:
     api_key: str
     shelfmark_url: str
     shelfmark_key: str
-    # "standard_ebooks", "gutenberg" (public-domain books) and "librivox" (public-domain audiobooks) are
-    # handled by the shim itself; every other name is a Shelfmark release source, searched only while
-    # Shelfmark has it enabled.
-    sources: list[str] = field(default_factory=lambda: ["standard_ebooks", "gutenberg", "librivox", "direct_download", "libgen"])
+    sources: list[str] = field(default_factory=lambda: split_list(DEFAULT_SOURCES))
     gutendex_url: str = "https://gutendex.com"
     search_budget: float = 17.0
     data_dir: Path = Path("/data")
@@ -92,7 +102,7 @@ class Config:
             api_key=need("SHIM_API_KEY"),
             shelfmark_url=env.get("SHELFMARK_URL", "http://shelfmark:8084").rstrip("/"),
             shelfmark_key=need("SHELFMARK_API_KEY"),
-            sources=[s.strip() for s in env.get("SHIM_SOURCES", "standard_ebooks,gutenberg,librivox,direct_download,libgen").split(",") if s.strip()],
+            sources=split_list(env.get("SHIM_SOURCES", DEFAULT_SOURCES)),
             gutendex_url=env.get("SHIM_GUTENDEX_URL", "https://gutendex.com").rstrip("/"),
             search_budget=float(env.get("SHIM_SEARCH_BUDGET", "17")),
             data_dir=Path(env.get("SHIM_DATA_DIR", "/data")),
@@ -137,16 +147,27 @@ class Shelfmark:
             raise ShelfmarkError(f"Shelfmark unreachable: {e}") from None
         return json.loads(raw) if raw else None
 
-    def search(self, source: str, query: str, content_type: str, timeout: float) -> list[dict]:
-        params = {"source": source, "query": query, "content_type": content_type}
-        if ISBN_RE.match(query):
-            params["isbn"] = query
+    def search(self, source: str, query: str, content_type: str, timeout: float, browse: bool = True) -> list[dict]:
+        """`browse` is whether Shelfmark answers a source-only search for this source (its
+        `browse_results_are_releases`: direct_download, libgen). The others only answer a search for a book,
+        so they get Shelfmark's "manual" book, whose search text is the query as it stands."""
+        if browse:
+            params = {"source": source, "query": query, "content_type": content_type}
+            if ISBN_RE.match(query):
+                params["isbn"] = query
+        else:
+            if ISBN_RE.match(query):
+                return []  # these sources search by words; BookOrbit falls back to title and author itself
+            params = {"provider": "manual", "book_id": "shim", "source": source, "content_type": content_type,
+                      "manual_query": query}
         result = self._call("GET", "/api/releases?" + urllib.parse.urlencode(params), timeout=timeout)
         return list(result.get("releases") or []) if isinstance(result, dict) else []
 
-    def enabled_sources(self) -> set[str]:
+    def enabled_sources(self) -> dict[str, dict]:
+        """Shelfmark's enabled release sources by name, each as `/api/release-sources` describes it
+        (`supported_content_types`, `browse_results_are_releases`)."""
         result = self._call("GET", "/api/release-sources", timeout=10)
-        return {s["name"] for s in result or [] if isinstance(s, dict) and s.get("enabled") and s.get("name")}
+        return {s["name"]: s for s in result or [] if isinstance(s, dict) and s.get("enabled") and s.get("name")}
 
     def queue(self, release: dict) -> Any:
         return self._call("POST", "/api/releases/download", release)
@@ -646,6 +667,7 @@ class Jobs:
         with self.lock:
             self.jobs[nzo_id] = {
                 "source": release.get("source"),
+                "kind": release.get("content_type"),
                 "release": release if local else None,
                 "nzo_id": nzo_id,
                 "name": name,
@@ -678,7 +700,7 @@ class Jobs:
         dest_dir = self.cfg.jobs_dir / safe_dir_name(job["name"])
         try:
             self.local[job["source"]].download(job["release"], dest_dir)
-            size = sum(f.stat().st_size for f in dest_dir.iterdir() if f.is_file())
+            size = dir_size(dest_dir)
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             with self.lock:
                 job.update(state="failed", fail_message=f"Download failed: {e}", completed=time.time())
@@ -733,25 +755,62 @@ class Jobs:
             with self.lock:
                 self.save()
 
+    def _shelfmark_entry(self, job: dict, src_path: str | None) -> Path | None:
+        """What Shelfmark produced for this job, as the shim sees it: the file, or, for an audiobook that
+        came as several files, their folder. Shelfmark reports only the first file of a book, so a
+        file inside a folder of Shelfmark's means the whole folder ("rename and group" and "organize"
+        both put one book in its own folder). Ebooks stay single files."""
+        if not src_path:
+            return None
+        rel = os.path.relpath(src_path, self.cfg.shelfmark_root)
+        if rel == "." or rel == ".." or rel.startswith("../"):
+            return None  # not under the folder the shim shares with Shelfmark
+        entry = self.cfg.local_root / rel
+        if job.get("kind") == "audiobook" and len(Path(rel).parts) > 1:
+            entry = entry.parent
+        return entry
+
+    def _collect(self, entry: Path, dest_dir: Path) -> str | None:
+        """Hardlink (or copy) a file, or everything in a folder, into the job's folder, then remove
+        Shelfmark's copy so only BookOrbit's is left. Returns how it got there, None if nothing was
+        there to take or it was already taken."""
+        if entry.is_symlink() or not entry.exists():
+            return None
+        how = None
+        if entry.is_file():
+            dest = dest_dir / entry.name
+            if not dest.exists():
+                how = link_or_copy(entry, dest)
+        else:
+            for src in sorted(entry.rglob("*")):
+                if src.is_symlink() or not src.is_file():
+                    continue
+                dest = dest_dir / src.relative_to(entry)
+                if dest.exists():
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                taken = link_or_copy(src, dest)
+                how = "copy" if "copy" in (how, taken) else taken
+        try:
+            if entry.is_dir():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+            _prune_empty(entry.parent, self.cfg.local_root)
+        except OSError:
+            pass
+        return how
+
     def _finish(self, job: dict, task: dict) -> None:
-        """Move the finished file into the job's own folder. Called with the lock held."""
+        """Move the finished book into the job's own folder. Called with the lock held."""
         dest_dir = self.cfg.jobs_dir / safe_dir_name(job["name"])
         dest_dir.mkdir(parents=True, exist_ok=True)
         src_path = task.get("download_path")
         how = None
         try:
-            if src_path and (src_path == self.cfg.shelfmark_root or src_path.startswith(self.cfg.shelfmark_root + "/")):
-                local = self.cfg.local_root / os.path.relpath(src_path, self.cfg.shelfmark_root)
-                if local.is_file():
-                    dest = dest_dir / local.name
-                    if not dest.exists():
-                        how = link_or_copy(local, dest)
-                    # Shelfmark is done with its copy; leave only BookOrbit's.
-                    try:
-                        local.unlink()
-                        _prune_empty(local.parent, self.cfg.local_root)
-                    except OSError:
-                        pass
+            entry = self._shelfmark_entry(job, src_path)
+            if entry is not None:
+                how = self._collect(entry, dest_dir)
             if how is None and not any(dest_dir.iterdir()):
                 name = Path(src_path).name if src_path else f"{safe_dir_name(job['title'] or 'book')}.epub"
                 self.sm.fetch_file(job["task_id"], dest_dir / name)
@@ -759,7 +818,7 @@ class Jobs:
         except (OSError, urllib.error.URLError) as e:
             job.update(state="failed", fail_message=f"Could not collect the finished file: {e}", completed=time.time())
             return
-        size = sum(f.stat().st_size for f in dest_dir.iterdir() if f.is_file())
+        size = dir_size(dest_dir)
         if size == 0:
             job.update(state="failed", fail_message="Shelfmark finished but no file was found", completed=time.time())
             return
@@ -785,6 +844,10 @@ class Jobs:
     def snapshot(self) -> list[dict]:
         with self.lock:
             return [dict(j) for j in self.jobs.values()]
+
+
+def dir_size(folder: Path) -> int:
+    return sum(f.stat().st_size for f in folder.rglob("*") if f.is_file() and not f.is_symlink())
 
 
 def _prune_empty(folder: Path, stop: Path) -> None:
@@ -839,7 +902,7 @@ class Shim:
         self.sm = shelfmark or Shelfmark(cfg.shelfmark_url, cfg.shelfmark_key)
         self.local = local if local is not None else {
             STANDARD_EBOOKS: StandardEbooks(), GUTENBERG: Gutenberg(cfg.gutendex_url), LIBRIVOX: LibriVox()}
-        self._enabled: tuple[float, set[str]] = (float("-inf"), set())  # never read yet
+        self._enabled: tuple[float, dict[str, dict]] = (float("-inf"), {})  # never read yet
         # A public-domain site that failed or ran out of time sits out for a while, so one site being
         # down does not make every search wait for the whole budget.
         self._resting: dict[str, float] = {}
@@ -858,11 +921,13 @@ class Shim:
         category = "3030" if content_type == "audiobook" else "7020"
         started = time.monotonic()
         futures = {}
-        for source in self.active_sources():
+        for source in self.active_sources(content_type):
             if source in self.local:
                 fut = self.pool.submit(self.local[source].search, query, content_type, self.cfg.search_budget)
             else:
-                fut = self.pool.submit(self.sm.search, source, query, content_type, self.cfg.search_budget)
+                # Anything but an explicit "no" is a browse source: that is how Shelfmark worked before it said.
+                browse = self._enabled[1].get(source, {}).get("browse_results_are_releases", True)
+                fut = self.pool.submit(self.sm.search, source, query, content_type, self.cfg.search_budget, browse)
             futures[fut] = source
         by_source: dict[str, list[dict]] = {}
         done, pending = concurrent.futures.wait(futures, timeout=self.cfg.search_budget)
@@ -892,18 +957,29 @@ class Shim:
         log.info("search %r (%s): %d releases in %.1fs", query, content_type, len(items), time.monotonic() - started)
         return rss(items)
 
-    def active_sources(self) -> list[str]:
-        """The configured sources that can answer now: the shim's own, plus Shelfmark's enabled ones."""
+    def active_sources(self, content_type: str | None = None) -> list[str]:
+        """The configured sources that can answer now: the shim's own (they check the kind of book
+        themselves), plus Shelfmark's enabled ones that support `content_type` (all, when None).
+        Shelfmark's direct_download ignores the kind it is asked for and always answers with ebooks, so an
+        audiobook search must not reach it."""
         wanted = [s for s in self.cfg.sources if s not in self.local]
         if wanted and time.monotonic() - self._enabled[0] > 60:
             try:
                 self._enabled = (time.monotonic(), self.sm.enabled_sources())
             except ShelfmarkError as e:
                 log.warning("could not read Shelfmark's sources: %s", e)
-                self._enabled = (time.monotonic(), set())
+                self._enabled = (time.monotonic(), {})
         now = time.monotonic()
+
+        shelfmark = self._enabled[1]
+
+        def supports(source: str) -> bool:
+            kinds = shelfmark[source].get("supported_content_types")
+            return content_type is None or not isinstance(kinds, list) or content_type in kinds
+
         return [s for s in self.cfg.sources
-                if (s in self.local and self._resting.get(s, float("-inf")) <= now) or s in self._enabled[1]]
+                if (s in self.local and self._resting.get(s, float("-inf")) <= now)
+                or (s in shelfmark and supports(s))]
 
     def _rest(self, source: str) -> None:
         if source in self.local:

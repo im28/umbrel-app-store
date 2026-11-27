@@ -4,6 +4,7 @@ Run: python -m unittest -v test_shim   (from this folder)
 """
 
 import json
+import os
 import tempfile
 import threading
 import time
@@ -32,9 +33,22 @@ class FakeShelfmark:
         self.status_map: dict[str, dict] = {}
         self.delay = 0.0
         self.enabled = {"direct_download", "libgen"}
+        # What Shelfmark 1.7.2 says about its sources at /api/release-sources.
+        self.sources_info = {
+            "direct_download": {"supported_content_types": ["ebook"], "browse_results_are_releases": True},
+            "libgen": {"supported_content_types": ["ebook"], "browse_results_are_releases": True},
+            "audiobookbay": {"supported_content_types": ["audiobook"], "browse_results_are_releases": False},
+        }
+        self.searched: list[tuple[str, str, bool]] = []  # (source, content_type, browse)
 
-    def search(self, source, query, content_type, timeout):
+    def search(self, source, query, content_type, timeout, browse=True):
+        self.searched.append((source, content_type, browse))
         time.sleep(self.delay)
+        if source == "audiobookbay":
+            return [{"source": "audiobookbay", "source_id": "abb0123", "title": "Frankenstein", "format": "mp3",
+                     "language": "en", "size": "329.79 MB", "size_bytes": 345_800_000, "content_type": "audiobook",
+                     "protocol": "torrent", "info_url": "https://audiobookbay.example/abss/frankenstein/",
+                     "extra": {"author": "Mary Shelley", "language_raw": "English"}}]
         if source == "libgen":
             return [{"source": "libgen", "source_id": "libgen:abc", "title": "Dune", "format": "epub",
                      "language": "en", "size": "1.5 MB", "extra": {"author": "Frank Herbert", "year": "1965"}}]
@@ -54,7 +68,7 @@ class FakeShelfmark:
         return out
 
     def enabled_sources(self):
-        return set(self.enabled)
+        return {name: {"name": name, "enabled": True, **self.sources_info.get(name, {})} for name in self.enabled}
 
     def cancel(self, task_id):
         self.cancelled.append(task_id)
@@ -440,7 +454,7 @@ class AudiobookFlowTest(unittest.TestCase):
                                shelfmark_key="x", data_dir=self.tmp / "data", local_root=self.tmp / "sm",
                                jobs_dir=self.tmp / "jobs", search_budget=2.0)
         self.sm = FakeShelfmark(self.cfg.local_root)
-        self.sm.search = lambda source, query, content_type, timeout: []
+        self.sm.search = lambda *args, **kwargs: []
         self.shim = shim.Shim(self.cfg, self.sm, {"gutenberg": FakeGutenberg(), "librivox": shim.LibriVox()})
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), shim.make_handler(self.shim))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -469,6 +483,306 @@ class AudiobookFlowTest(unittest.TestCase):
         storage = Path(hist[0]["storage"])
         self.assertEqual(len(list(storage.iterdir())), 3)
         self.assertEqual(hist[0]["bytes"], 3 * len(MP3), "size is the whole folder")
+
+
+class SourceChoiceTest(unittest.TestCase):
+    """Which Shelfmark sources are asked, for which kind of book, and how."""
+
+    get, sab, search, addfile, tearDown = ShimTest.get, ShimTest.sab, ShimTest.search, ShimTest.addfile, ShimTest.tearDown
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.cfg = shim.Config(api_key=KEY, sources=["direct_download", "libgen", "audiobookbay"],
+                               shelfmark_url="http://unused", shelfmark_key="x", data_dir=self.tmp / "data",
+                               local_root=self.tmp / "sm", jobs_dir=self.tmp / "jobs", search_budget=2.0)
+        self.sm = FakeShelfmark(self.cfg.local_root)
+        self.sm.enabled = {"direct_download", "libgen", "audiobookbay"}
+        self.shim = shim.Shim(self.cfg, self.sm, {})
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), shim.make_handler(self.shim))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def test_audiobook_search_only_asks_sources_that_do_audiobooks(self):
+        # Shelfmark's direct_download ignores the kind of book and answers with ebooks; libgen says none.
+        items = self.search("Frankenstein Mary Shelley", cat="3030").findall("channel/item")
+        self.assertEqual(self.sm.searched, [("audiobookbay", "audiobook", False)])
+        self.assertEqual([i.findtext("guid") for i in items], ["shelfmark:audiobookbay:abb0123"])
+        self.assertEqual(items[0].findtext("category"), "3030")
+
+    def test_ebook_search_never_asks_an_audiobook_source(self):
+        items = self.search("Dune Frank Herbert", cat="7020").findall("channel/item")
+        self.assertEqual(sorted(self.sm.searched), [("direct_download", "ebook", True), ("libgen", "ebook", True)])
+        self.assertEqual([i.findtext("category") for i in items], ["7020", "7020"])
+
+    def test_source_with_no_capability_information_is_still_asked(self):
+        # An older Shelfmark lists no supported_content_types or browse flag: ask as before.
+        self.sm.sources_info = {}
+        self.search("Dune Frank Herbert", cat="3030")
+        self.assertEqual(sorted(self.sm.searched), [("audiobookbay", "audiobook", True), ("direct_download", "audiobook", True),
+                                                    ("libgen", "audiobook", True)])
+
+    def test_default_sources_name_every_source_the_shim_uses(self):
+        self.assertEqual(shim.split_list(shim.DEFAULT_SOURCES),
+                         ["standard_ebooks", "gutenberg", "librivox", "direct_download", "libgen", "audiobookbay"])
+        self.assertEqual(shim.Config(api_key="k", shelfmark_url="u", shelfmark_key="k").sources,
+                         shim.split_list(shim.DEFAULT_SOURCES))
+        with mock.patch.dict(os.environ, {"SHIM_API_KEY": "k", "SHELFMARK_API_KEY": "s"}, clear=True):
+            self.assertEqual(shim.Config.from_env().sources, shim.split_list(shim.DEFAULT_SOURCES))
+        with mock.patch.dict(os.environ, {"SHIM_API_KEY": "k", "SHELFMARK_API_KEY": "s",
+                                          "SHIM_SOURCES": " gutenberg , audiobookbay ,"}, clear=True):
+            self.assertEqual(shim.Config.from_env().sources, ["gutenberg", "audiobookbay"])
+
+
+class ShelfmarkClientTest(unittest.TestCase):
+    """The URLs the shim asks Shelfmark for."""
+
+    def setUp(self):
+        self.client = shim.Shelfmark("http://shelfmark:8084", "key")
+        patcher = mock.patch.object(self.client, "_call", return_value={"releases": [{"source_id": "x"}]})
+        self.call = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def asked(self):
+        method, url = self.call.call_args.args[:2]
+        parts = urllib.parse.urlsplit(url)
+        return method, parts.path, dict(urllib.parse.parse_qsl(parts.query))
+
+    def test_browse_source_is_searched_by_source_and_query(self):
+        self.assertEqual(self.client.search("libgen", "Dune Frank Herbert", "ebook", 5), [{"source_id": "x"}])
+        self.assertEqual(self.asked(), ("GET", "/api/releases",
+                                        {"source": "libgen", "query": "Dune Frank Herbert", "content_type": "ebook"}))
+
+    def test_browse_source_gets_an_isbn_as_an_isbn(self):
+        self.client.search("direct_download", "9780441172719", "ebook", 5)
+        self.assertEqual(self.asked()[2]["isbn"], "9780441172719")
+
+    def test_other_source_is_searched_as_a_manual_book(self):
+        # Shelfmark answers 400 "does not support browse release search" to source+query for these.
+        self.client.search("audiobookbay", "Frankenstein Mary Shelley", "audiobook", 5, browse=False)
+        self.assertEqual(self.asked(), ("GET", "/api/releases", {
+            "provider": "manual", "book_id": "shim", "source": "audiobookbay", "content_type": "audiobook",
+            "manual_query": "Frankenstein Mary Shelley"}))
+
+    def test_other_source_is_not_asked_for_an_isbn(self):
+        self.assertEqual(self.client.search("audiobookbay", "9780141439471", "audiobook", 5, browse=False), [])
+        self.call.assert_not_called()
+
+    def test_enabled_sources_keeps_what_shelfmark_says_about_each(self):
+        self.call.return_value = [
+            {"name": "audiobookbay", "enabled": True, "supported_content_types": ["audiobook"],
+             "browse_results_are_releases": False},
+            {"name": "prowlarr", "enabled": False, "supported_content_types": ["ebook", "audiobook"]},
+            "junk", {"enabled": True}]
+        self.assertEqual(list(self.client.enabled_sources()), ["audiobookbay"])
+        self.assertEqual(self.client.enabled_sources()["audiobookbay"]["supported_content_types"], ["audiobook"])
+
+
+class TorrentAudiobookTest(unittest.TestCase):
+    """An AudiobookBay grab: Shelfmark has the torrent client fetch it, then puts the files in /books."""
+
+    get, sab, search, addfile, tearDown = ShimTest.get, ShimTest.sab, ShimTest.search, ShimTest.addfile, ShimTest.tearDown
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.torrents = self.tmp / "downloads" / "torrents"  # the torrent client's folder, seeding
+        self.cfg = shim.Config(api_key=KEY, sources=["audiobookbay"], shelfmark_url="http://unused", shelfmark_key="x",
+                               data_dir=self.tmp / "data", shelfmark_root="/downloads/shelfmark",
+                               local_root=self.tmp / "downloads" / "shelfmark", jobs_dir=self.tmp / "downloads" / "jobs",
+                               search_budget=2.0)
+        self.cfg.local_root.mkdir(parents=True)
+        self.torrents.mkdir(parents=True)
+        self.sm = FakeShelfmark(self.cfg.local_root)
+        self.sm.enabled = {"audiobookbay"}
+        self.shim = shim.Shim(self.cfg, self.sm, {})
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), shim.make_handler(self.shim))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def grab(self):
+        item = self.search("Frankenstein Mary Shelley", cat="3030").find("channel/item")
+        u = urllib.parse.urlsplit(item.findtext("link"))
+        status, nzb = self.get(u.path, **dict(urllib.parse.parse_qsl(u.query)))
+        self.assertEqual(status, 200)
+        self.assertTrue(self.addfile(nzb, cat="audiobooks", name=OWNED + "Frankenstein")["status"])
+        return self.sm.queued[0]["source_id"]
+
+    def shelfmark_wrote(self, relative: str, size: int, linked_from_torrent: str | None = None) -> Path:
+        """What Shelfmark's import leaves: a hardlink of the seeding file (or a plain copy)."""
+        target = self.cfg.local_root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if linked_from_torrent:
+            seeding = self.torrents / linked_from_torrent
+            seeding.parent.mkdir(parents=True, exist_ok=True)
+            seeding.write_bytes(b"a" * size)
+            os.link(seeding, target)
+        else:
+            target.write_bytes(b"a" * size)
+        return target
+
+    def history(self):
+        return self.sab(mode="history")["history"]["slots"]
+
+    def test_the_release_goes_to_shelfmark_as_it_was_found(self):
+        task_id = self.grab()
+        self.assertEqual(task_id, "abb0123")
+        self.assertEqual(self.sm.queued[0]["protocol"], "torrent")
+        self.assertEqual(self.shim.jobs.snapshot()[0]["kind"], "audiobook")
+        self.assertEqual(self.sab(mode="queue")["queue"]["slots"][0]["status"], "Queued")
+        self.sm.status_map[task_id] = ("downloading", {"progress": 35.5})
+        slot = self.sab(mode="queue")["queue"]["slots"][0]
+        self.assertEqual((slot["status"], slot["percentage"]), ("Downloading", "35"))
+
+    def test_several_tracks_are_taken_as_one_folder_and_stay_hardlinked(self):
+        task_id = self.grab()
+        tracks = [self.shelfmark_wrote(f"Frankenstein [Mary Shelley]/{n}.mp3", 1000 + i, linked_from_torrent=f"Frankenstein/{n}.mp3")
+                  for i, n in enumerate(["01 Letter 1", "02 Letter 2", "03 Chapter 1"])]
+        other = self.shelfmark_wrote("Another Book/01.mp3", 10)  # a book Shelfmark finished meanwhile
+        # Shelfmark reports only the first file of what it wrote.
+        self.sm.status_map[task_id] = ("complete", {"download_path": "/downloads/shelfmark/Frankenstein [Mary Shelley]/01 Letter 1.mp3"})
+        hist = self.history()
+        self.assertEqual(hist[0]["status"], "Completed", hist)
+        storage = Path(hist[0]["storage"])
+        self.assertTrue(storage.name.startswith(OWNED))
+        self.assertEqual(sorted(f.name for f in storage.iterdir()), ["01 Letter 1.mp3", "02 Letter 2.mp3", "03 Chapter 1.mp3"])
+        self.assertEqual(hist[0]["bytes"], 1000 + 1001 + 1002, "the size of every track, not the first")
+        for name in ("01 Letter 1", "02 Letter 2", "03 Chapter 1"):
+            torrent_file = self.torrents / "Frankenstein" / f"{name}.mp3"
+            self.assertEqual(os.stat(storage / f"{name}.mp3").st_ino, torrent_file.stat().st_ino, "still the seeding file")
+            self.assertEqual(torrent_file.stat().st_nlink, 2, "the torrent folder and the job folder; Shelfmark's link is gone")
+        self.assertFalse(tracks[0].parent.exists(), "Shelfmark's folder for the book is removed")
+        self.assertTrue(other.exists(), "another book's folder is left alone")
+
+    def test_one_m4b_is_taken_as_a_file(self):
+        task_id = self.grab()
+        self.shelfmark_wrote("Mary Shelley - Frankenstein.m4b", 5000, linked_from_torrent="Frankenstein/book.m4b")
+        self.sm.status_map[task_id] = ("complete", {"download_path": "/downloads/shelfmark/Mary Shelley - Frankenstein.m4b"})
+        hist = self.history()
+        self.assertEqual(hist[0]["status"], "Completed", hist)
+        self.assertEqual([f.name for f in Path(hist[0]["storage"]).iterdir()], ["Mary Shelley - Frankenstein.m4b"])
+        self.assertEqual(hist[0]["bytes"], 5000)
+        self.assertEqual(list(self.cfg.local_root.iterdir()), [], "nothing left in Shelfmark's folder")
+
+    def test_organize_layout_takes_the_books_own_folder_and_prunes_the_author_folder(self):
+        task_id = self.grab()
+        self.shelfmark_wrote("Mary Shelley/Frankenstein/Frankenstein - Part 01.mp3", 100)
+        self.shelfmark_wrote("Mary Shelley/Frankenstein/Frankenstein - Part 02.mp3", 100)
+        self.sm.status_map[task_id] = ("complete", {"download_path": "/downloads/shelfmark/Mary Shelley/Frankenstein/Frankenstein - Part 01.mp3"})
+        hist = self.history()
+        self.assertEqual(sorted(f.name for f in Path(hist[0]["storage"]).iterdir()),
+                         ["Frankenstein - Part 01.mp3", "Frankenstein - Part 02.mp3"])
+        self.assertEqual(list(self.cfg.local_root.iterdir()), [], "the emptied author folder goes too")
+
+    def test_copies_are_taken_too_when_shelfmark_could_not_hardlink(self):
+        task_id = self.grab()
+        self.shelfmark_wrote("Group/01.mp3", 300)
+        self.sm.status_map[task_id] = ("complete", {"download_path": "/downloads/shelfmark/Group/01.mp3"})
+        hist = self.history()
+        self.assertEqual((hist[0]["status"], hist[0]["bytes"]), ("Completed", 300))
+
+    def test_a_path_outside_the_shared_folder_falls_back_to_fetching(self):
+        task_id = self.grab()
+        self.sm.status_map[task_id] = ("complete", {"download_path": "/elsewhere/Group/01.mp3"})
+        hist = self.history()
+        self.assertEqual(hist[0]["status"], "Completed", hist)
+        self.assertEqual([f.name for f in Path(hist[0]["storage"]).iterdir()], ["01.mp3"])
+        self.assertEqual(hist[0]["bytes"], len(b"fetched book"))
+
+    def test_a_finished_download_with_nothing_in_the_folder_is_not_called_done_without_files(self):
+        task_id = self.grab()
+        self.sm.fetch_file = lambda task, dest: dest.write_bytes(b"")
+        self.sm.status_map[task_id] = ("complete", {"download_path": "/downloads/shelfmark/Missing/01.mp3"})
+        hist = self.history()
+        self.assertEqual(hist[0]["status"], "Failed")
+        self.assertIn("no file", hist[0]["fail_message"])
+
+    def test_torrent_error_is_reported(self):
+        task_id = self.grab()
+        self.sm.status_map[task_id] = ("error", {"status_message": "Torrent stalled for 15 minutes"})
+        hist = self.history()
+        self.assertEqual((hist[0]["status"], hist[0]["fail_message"]), ("Failed", "Torrent stalled for 15 minutes"))
+
+
+class EbookInASharedFolderTest(unittest.TestCase):
+    """Ebooks keep the old rule: one file, even when Shelfmark's layout puts several books in a folder."""
+
+    get, sab, search, addfile, tearDown, grab_first = (
+        ShimTest.get, ShimTest.sab, ShimTest.search, ShimTest.addfile, ShimTest.tearDown, ShimTest.grab_first)
+
+    def setUp(self):
+        ShimTest.setUp(self)
+
+    def test_only_the_ebook_itself_is_taken(self):
+        self.grab_first()
+        task_id = self.sm.queued[0]["source_id"]
+        folder = self.cfg.local_root / "Frank Herbert"
+        folder.mkdir()
+        (folder / "Dune.epub").write_bytes(b"x" * 100)
+        (folder / "Messiah.epub").write_bytes(b"y" * 100)
+        self.sm.status_map[task_id] = ("complete", {"download_path": "/books/Frank Herbert/Dune.epub"})
+        hist = self.sab(mode="history")["history"]["slots"]
+        self.assertEqual(hist[0]["status"], "Completed", hist)
+        self.assertEqual([f.name for f in Path(hist[0]["storage"]).iterdir()], ["Dune.epub"])
+        self.assertEqual([f.name for f in folder.iterdir()], ["Messiah.epub"], "the other book stays where it is")
+
+
+class FolderHelpersTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        cfg = shim.Config(api_key=KEY, shelfmark_url="http://unused", shelfmark_key="x", data_dir=self.tmp / "data",
+                          local_root=self.tmp / "sm", jobs_dir=self.tmp / "jobs")
+        cfg.local_root.mkdir()
+        self.jobs = shim.Jobs(cfg, FakeShelfmark(cfg.local_root), {})
+        self.root = cfg.local_root
+
+    def test_dir_size_counts_nested_files_and_not_links(self):
+        folder = self.tmp / "f"
+        (folder / "CD1").mkdir(parents=True)
+        (folder / "a.mp3").write_bytes(b"1" * 10)
+        (folder / "CD1" / "b.mp3").write_bytes(b"2" * 20)
+        (folder / "link.mp3").symlink_to(folder / "a.mp3")
+        self.assertEqual(shim.dir_size(folder), 30)
+
+    def test_collect_keeps_the_layout_inside_the_folder_and_skips_links(self):
+        book = self.root / "Book"
+        (book / "CD1").mkdir(parents=True)
+        (book / "CD2").mkdir()
+        (book / "CD1" / "01.mp3").write_bytes(b"1")
+        (book / "CD2" / "01.mp3").write_bytes(b"2")
+        (book / "cover.mp3").symlink_to("/etc/hostname")
+        dest = self.tmp / "dest"
+        dest.mkdir()
+        self.assertEqual(self.jobs._collect(book, dest), "hardlink")
+        self.assertEqual(sorted(str(p.relative_to(dest)) for p in dest.rglob("*") if p.is_file()), ["CD1/01.mp3", "CD2/01.mp3"])
+        self.assertFalse(book.exists())
+
+    def test_collect_reports_a_copy_when_any_file_had_to_be_copied(self):
+        book = self.root / "Book"
+        book.mkdir()
+        (book / "01.mp3").write_bytes(b"1")
+        (book / "02.mp3").write_bytes(b"2")
+        dest = self.tmp / "dest"
+        dest.mkdir()
+        real_link = os.link
+        calls = []
+
+        def link(src, dst):
+            calls.append(src)
+            if len(calls) == 2:
+                raise OSError(18, "Invalid cross-device link")  # EXDEV
+            real_link(src, dst)
+
+        with mock.patch("shim.os.link", side_effect=link):
+            self.assertEqual(self.jobs._collect(book, dest), "copy")
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["01.mp3", "02.mp3"])
+
+    def test_collect_of_something_that_is_not_there_takes_nothing(self):
+        dest = self.tmp / "dest"
+        dest.mkdir()
+        self.assertIsNone(self.jobs._collect(self.root / "Nope", dest))
+        link = self.root / "link"
+        link.symlink_to(self.tmp)
+        self.assertIsNone(self.jobs._collect(link, dest), "a symlink out of the folder is never followed")
+        self.assertTrue(self.tmp.exists())
 
 
 if __name__ == "__main__":
