@@ -3,7 +3,7 @@ id: im28-bookorbit
 category: media
 name: BookOrbit
 icon: https://cdn.jsdelivr.net/gh/im28/umbrel-app-store@main/im28-bookorbit/icon.png
-version: "3.10.0"
+version: "3.10.0-1"
 tagline: Your ebook library, with book requests that download themselves
 description: >-
   BookOrbit is a self-hosted ebook and audiobook library with a web reader, an OPDS feed, KOReader and
@@ -50,7 +50,7 @@ backupIgnore:
   - data/app/cache/*
   - data/app/tmp/*
 releaseNotes: >-
-  First release in im28's store: BookOrbit 3.10.0 with Shelfmark 1.7.2 and a small bridge that lets
-  BookOrbit's Book Requests use Shelfmark and two public-domain sources (Standard Ebooks, Project Gutenberg).
+  The download bridge skips a public-domain site for 10 minutes after it fails, so one site being down
+  (Project Gutenberg was under maintenance) no longer slows every search.
 submitter: im28
 submission: ""
