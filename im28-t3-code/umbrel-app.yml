@@ -4,7 +4,7 @@ category: developer
 name: T3 Code
 icon: https://cdn.jsdelivr.net/gh/im28/umbrel-app-store@main/im28-t3-code/icon.png
 # The package version. T3 Code itself updates from the T3 apps, so it is not pinned here.
-version: "1.2.0"
+version: "1.2.1"
 tagline: Run Claude Code agents on your Umbrel and talk to them from anywhere
 description: >-
   T3 Code runs coding agents such as Claude Code on a machine that stays on, and lets you
@@ -59,6 +59,6 @@ backupIgnore:
   - desktop/home/.cache/*
   - desktop/home/.local/state/cua-driver/browser-profiles/*/Default/Cache/*
   - desktop/home/.local/state/cua-driver/browser-profiles/*/Default/Code Cache/*
-releaseNotes: "Adds a Linux desktop with Chromium (Cua) that agents use as a real browser. Watch it or take over from the T3 app's browser panel with a link from \"desktop link\". Sign-ins you make there stay for the agents. Uses about 200 MB idle, up to 1.5 GB with browsers open."
+releaseNotes: "Fixes \"desktop close-browsers\", which closed the browsers but reported an error, and hides Chromium's \"Restore pages?\" popup in windows opened with \"desktop open\"."
 submitter: im28
 submission: ""

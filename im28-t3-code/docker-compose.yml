@@ -13,7 +13,7 @@ services:
     # Holds the network namespace (and hostname) that `server` and `desktop` join, like a Kubernetes
     # pod's pause container. If either of them restarts alone it rejoins this one; if they shared
     # the server's own namespace, a server restart would cut the desktop off until it restarted too.
-    image: ghcr.io/im28/umbrel-t3-code:latest@sha256:21c51da136fbbfbd6731c6561edb8f6563029c0618a0e7bbd512aad32884e5fd
+    image: ghcr.io/im28/umbrel-t3-code:latest@sha256:f04071a0019674193234e7d2d8b15c529aab33e6b3e36db915e73f459878b68c
     # Shown as the environment's name in the T3 apps (the server inherits it from here).
     hostname: umbrel
     init: true
@@ -29,7 +29,7 @@ services:
   server:
     # Built from images/t3-code by .github/workflows/t3-code-image.yml in this store's repo.
     # Operating system and tools only: T3 Code and Claude Code live in the data volume and update themselves.
-    image: ghcr.io/im28/umbrel-t3-code:latest@sha256:21c51da136fbbfbd6731c6561edb8f6563029c0618a0e7bbd512aad32884e5fd
+    image: ghcr.io/im28/umbrel-t3-code:latest@sha256:f04071a0019674193234e7d2d8b15c529aab33e6b3e36db915e73f459878b68c
     # Port 3773 and the desktop's 127.0.0.1:3211 live in the `net` service's namespace.
     network_mode: "service:net"
     depends_on:
@@ -72,7 +72,7 @@ services:
     # Optional: lets agents drive an Android phone plugged into the Umbrel by USB (USB debugging on).
     # This service owns the USB link and runs the adb server, so the agent container needs no device
     # access and stays unprivileged. With no phone attached it idles.
-    image: ghcr.io/im28/umbrel-t3-code:latest@sha256:21c51da136fbbfbd6731c6561edb8f6563029c0618a0e7bbd512aad32884e5fd
+    image: ghcr.io/im28/umbrel-t3-code:latest@sha256:f04071a0019674193234e7d2d8b15c529aab33e6b3e36db915e73f459878b68c
     init: true
     restart: on-failure
     # Root only to open the USB device nodes (root:root on umbrelOS). It holds no capabilities.
