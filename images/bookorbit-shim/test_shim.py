@@ -40,9 +40,11 @@ class FakeShelfmark:
             "audiobookbay": {"supported_content_types": ["audiobook"], "browse_results_are_releases": False},
         }
         self.searched: list[tuple[str, str, bool]] = []  # (source, content_type, browse)
+        self.timeouts: list[float] = []  # the time each search was given
 
     def search(self, source, query, content_type, timeout, browse=True):
         self.searched.append((source, content_type, browse))
+        self.timeouts.append(timeout)
         time.sleep(self.delay)
         if source == "audiobookbay":
             return [{"source": "audiobookbay", "source_id": "abb0123", "title": "Frankenstein", "format": "mp3",
@@ -531,6 +533,50 @@ class SourceChoiceTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"SHIM_API_KEY": "k", "SHELFMARK_API_KEY": "s",
                                           "SHIM_SOURCES": " gutenberg , audiobookbay ,"}, clear=True):
             self.assertEqual(shim.Config.from_env().sources, ["gutenberg", "audiobookbay"])
+
+
+class SearchBudgetTest(unittest.TestCase):
+    """BookOrbit gives a source 20 s for the ISBN search and the title and author search together."""
+
+    get, sab, search, addfile, tearDown = ShimTest.get, ShimTest.sab, ShimTest.search, ShimTest.addfile, ShimTest.tearDown
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.cfg = shim.Config(api_key=KEY, sources=["direct_download", "libgen"], shelfmark_url="http://unused",
+                               shelfmark_key="x", data_dir=self.tmp / "data", local_root=self.tmp / "sm",
+                               jobs_dir=self.tmp / "jobs", search_budget=4.0, isbn_budget=1.0)
+        self.sm = FakeShelfmark(self.cfg.local_root)
+        self.sm.delay = 2.0  # Shelfmark's slow spell
+        self.shim = shim.Shim(self.cfg, self.sm, {})
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), shim.make_handler(self.shim))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def test_an_isbn_search_is_cut_short_so_the_title_search_has_time(self):
+        started = time.monotonic()
+        items = self.search("9780141439846").findall("channel/item")
+        self.assertEqual(items, [], "nothing came back in time")
+        self.assertLess(time.monotonic() - started, 1.6)
+        self.assertEqual(self.sm.timeouts, [1.0, 1.0], "each source was told how long it has")
+
+    def test_a_title_search_still_waits_for_slow_sources(self):
+        self.sm.timeouts.clear()
+        started = time.monotonic()
+        items = self.search("Dune Frank Herbert").findall("channel/item")
+        self.assertEqual(len(items), 2)
+        self.assertGreaterEqual(time.monotonic() - started, 2.0)
+        self.assertEqual(self.sm.timeouts, [4.0, 4.0])
+
+    def test_both_searches_fit_in_what_bookorbit_gives_a_source(self):
+        defaults = shim.Config(api_key="k", shelfmark_url="u", shelfmark_key="k")
+        self.assertLess(defaults.isbn_budget + defaults.search_budget, 20.0, "BookOrbit's per-source deadline")
+        with mock.patch.dict(os.environ, {"SHIM_API_KEY": "k", "SHELFMARK_API_KEY": "s"}, clear=True):
+            cfg = shim.Config.from_env()
+        self.assertEqual((cfg.isbn_budget, cfg.search_budget), (defaults.isbn_budget, defaults.search_budget))
+        with mock.patch.dict(os.environ, {"SHIM_API_KEY": "k", "SHELFMARK_API_KEY": "s", "SHIM_ISBN_BUDGET": "4",
+                                          "SHIM_SEARCH_BUDGET": "12"}, clear=True):
+            cfg = shim.Config.from_env()
+        self.assertEqual((cfg.isbn_budget, cfg.search_budget), (4.0, 12.0))
 
 
 class ShelfmarkClientTest(unittest.TestCase):

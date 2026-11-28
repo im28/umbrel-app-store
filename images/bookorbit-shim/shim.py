@@ -77,7 +77,11 @@ class Config:
     shelfmark_key: str
     sources: list[str] = field(default_factory=lambda: split_list(DEFAULT_SOURCES))
     gutendex_url: str = "https://gutendex.com"
-    search_budget: float = 17.0
+    # BookOrbit gives one source 20 s in all, and a request with an ISBN spends it on two searches: the
+    # ISBN first and, when that finds nothing, title and author. Both must fit, so the ISBN search is cut
+    # short (a hit comes quickly or not at all) and the other leaves room for the ISBN's time.
+    search_budget: float = 16.0
+    isbn_budget: float = 2.5
     data_dir: Path = Path("/data")
     # Where Shelfmark writes books, as Shelfmark sees it, and the same folder as the shim sees it.
     shelfmark_root: str = "/books"
@@ -104,7 +108,8 @@ class Config:
             shelfmark_key=need("SHELFMARK_API_KEY"),
             sources=split_list(env.get("SHIM_SOURCES", DEFAULT_SOURCES)),
             gutendex_url=env.get("SHIM_GUTENDEX_URL", "https://gutendex.com").rstrip("/"),
-            search_budget=float(env.get("SHIM_SEARCH_BUDGET", "17")),
+            search_budget=float(env.get("SHIM_SEARCH_BUDGET", "16")),
+            isbn_budget=float(env.get("SHIM_ISBN_BUDGET", "2.5")),
             data_dir=Path(env.get("SHIM_DATA_DIR", "/data")),
             shelfmark_root=env.get("SHIM_SHELFMARK_ROOT", "/books").rstrip("/") or "/",
             local_root=Path(env.get("SHIM_LOCAL_ROOT", "/downloads/shelfmark")),
@@ -920,17 +925,18 @@ class Shim:
         content_type = "audiobook" if set(cats.split(",")) & AUDIOBOOK_CATS else "ebook"
         category = "3030" if content_type == "audiobook" else "7020"
         started = time.monotonic()
+        budget = self.cfg.isbn_budget if ISBN_RE.match(query) else self.cfg.search_budget
         futures = {}
         for source in self.active_sources(content_type):
             if source in self.local:
-                fut = self.pool.submit(self.local[source].search, query, content_type, self.cfg.search_budget)
+                fut = self.pool.submit(self.local[source].search, query, content_type, budget)
             else:
                 # Anything but an explicit "no" is a browse source: that is how Shelfmark worked before it said.
                 browse = self._enabled[1].get(source, {}).get("browse_results_are_releases", True)
-                fut = self.pool.submit(self.sm.search, source, query, content_type, self.cfg.search_budget, browse)
+                fut = self.pool.submit(self.sm.search, source, query, content_type, budget, browse)
             futures[fut] = source
         by_source: dict[str, list[dict]] = {}
-        done, pending = concurrent.futures.wait(futures, timeout=self.cfg.search_budget)
+        done, pending = concurrent.futures.wait(futures, timeout=budget)
         for fut in done:
             try:
                 by_source[futures[fut]] = fut.result()
@@ -940,7 +946,7 @@ class Shim:
         # In the configured source order, not the order the sources happened to answer in.
         releases = [r for source in self.cfg.sources for r in by_source.get(source, [])]
         for fut in pending:
-            log.warning("search %s %r: over the %ss budget, skipped", futures[fut], query, self.cfg.search_budget)
+            log.warning("search %s %r: over the %ss budget, skipped", futures[fut], query, budget)
             self._rest(futures[fut])
         items = []
         seen = set()
