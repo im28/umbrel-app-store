@@ -111,15 +111,16 @@ open_browser() {
     fi
     mkdir -p \"\$dir\"
     setsid -f /usr/lib/chromium/chromium --user-data-dir=\"\$dir\" --no-first-run --no-default-browser-check \
-      --password-store=basic --no-sandbox '$url' </dev/null >/dev/null 2>&1
+      --password-store=basic --no-sandbox --hide-crash-restore-bubble '$url' </dev/null >/dev/null 2>&1
     echo 'chromium: opened on profile $profile'"
 }
 
 close_browsers() {
   ensure
-  in_desktop 'pkill -TERM -x chromium 2>/dev/null || pkill -TERM -f "chrom(e|ium).*--type=browser" 2>/dev/null || true
-    for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "chrom(e|ium)" >/dev/null 2>&1 || break; sleep 0.5; done
-    pkill -KILL -f "chrom(e|ium)" 2>/dev/null || true
+  # Match process names (-x), not command lines: this shell's own command line contains "chromium".
+  in_desktop 'pkill -TERM -x chromium 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x "chromium|chrome" >/dev/null 2>&1 || break; sleep 0.5; done
+    pkill -KILL -x "chromium|chrome|chrome_crashpad" 2>/dev/null || true
     echo "chromium: closed"'
 }
 
