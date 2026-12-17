@@ -51,6 +51,11 @@ ENV HOME=/home/t3 \
     PATH=/home/t3/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     CUA_TELEMETRY=0
 
+# Dashboard entry point. The separate service uses the same T3 installation as the server.
+COPY dashboard/package*.json /opt/dashboard/
+RUN cd /opt/dashboard && npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+COPY dashboard/server.mjs /opt/dashboard/
+
 USER 1000:1000
 WORKDIR /home/t3
 EXPOSE 3773
