@@ -4,7 +4,7 @@ category: developer
 name: T3 Code
 icon: https://cdn.jsdelivr.net/gh/im28/umbrel-app-store@main/im28-t3-code/icon.png
 # The package version. T3 Code itself updates from the T3 apps, so it is not pinned here.
-version: "1.2.1"
+version: "1.3.0"
 tagline: Run Claude Code agents on your Umbrel and talk to them from anywhere
 description: >-
   T3 Code runs coding agents such as Claude Code on a machine that stays on, and lets you
@@ -18,10 +18,15 @@ description: >-
   when it falls behind.
 
 
-  Umbrel's login is turned off for this app, because the T3 apps connect to it directly.
-  T3 Code has its own lock: every device needs a one-time pairing link. Create one on the
-  Umbrel with "docker exec im28-t3-code_server_1 t3-pair-url" and open it on the device.
-  Then sign in to Claude once with "claude auth login" in a T3 Code terminal.
+  Open T3 Code from the Umbrel dashboard to sign in automatically. Leave Umbrel app
+  authentication enabled. Only share this app with people you trust with your projects,
+  terminals and connected accounts. T3 creates its own browser session, which can outlive
+  your Umbrel login. Revoke unwanted sessions in T3 under Settings → Sharing & access.
+
+
+  To connect the T3 phone or desktop app, choose Create pairing link there and scan the QR
+  code or copy the link. Existing paired devices stay connected. For Claude Code, run
+  "claude auth login" in a T3 Code terminal.
 
 
   Agents work inside the container. They see the app's data folder (projects go in
@@ -44,7 +49,7 @@ repo: https://github.com/pingdotgg/t3code
 support: https://github.com/im28/umbrel-app-store/issues
 port: 3773
 gallery: []
-path: ""
+path: "/umbrel-login"
 defaultUsername: ""
 defaultPassword: ""
 backupIgnore:
@@ -59,6 +64,9 @@ backupIgnore:
   - desktop/home/.cache/*
   - desktop/home/.local/state/cua-driver/browser-profiles/*/Default/Cache/*
   - desktop/home/.local/state/cua-driver/browser-profiles/*/Default/Code Cache/*
-releaseNotes: "Fixes \"desktop close-browsers\", which closed the browsers but reported an error, and hides Chromium's \"Restore pages?\" popup in windows opened with \"desktop open\"."
+releaseNotes: >-
+  Open T3 Code from the Umbrel dashboard without entering a pairing code. Use T3's
+  Sharing & access settings to pair more devices. Requires Umbrel app authentication.
+  Anyone granted access to this app can run commands and manage T3 devices.
 submitter: im28
 submission: ""
