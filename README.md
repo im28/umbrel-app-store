@@ -4,7 +4,7 @@ Personal [umbrelOS](https://umbrel.com) app store.
 
 | App | What it does |
 |---|---|
-| `im28-public-gateway` | Everything public, in one place: its own Tailscale node and Funnel per service, limited to a few paths. `photos` serves Immich share links ([Immich Public Proxy](https://github.com/alangrainger/immich-public-proxy)); `books` serves BookOrbit's OPDS catalog and Readest/KOReader sync. Replaces `im28-photos-share`. |
+| `im28-public-gateway` | Everything public, in one place: its own Tailscale node and Funnel per service, limited to the paths it needs. `photos` serves Immich share links ([Immich Public Proxy](https://github.com/alangrainger/immich-public-proxy)); `books` serves BookOrbit's OPDS catalog and Readest/KOReader sync; `fitness` serves all of SparkyFitness for the family. Replaces `im28-photos-share`. |
 | `im28-storyteller` | [Storyteller](https://storyteller-platform.dev): turns ebooks plus audiobooks into read-along books. Files → Books is the watched folder. |
 | `im28-bookorbit` | [BookOrbit](https://bookorbit.app) ebook library (OPDS, Readest/KOReader sync) with [Shelfmark](https://github.com/calibrain/shelfmark) inside, and a shim from `images/bookorbit-shim` so Book Requests search and download by themselves, and a [Transmission](https://transmissionbt.com) for torrent sources. Standard Ebooks, Project Gutenberg and LibriVox are built in. |
 | `im28-sparkyfitness` | [SparkyFitness](https://github.com/CodeWithCJ/SparkyFitness) food, exercise and body tracking for the family, from the project's own Umbrel package. Reached through `im28-public-gateway`'s `fitness` node. Sign-ups are open only while the folder `data/open-signups` exists. |
