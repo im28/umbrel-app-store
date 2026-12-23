@@ -1,0 +1,11 @@
+{
+  "TCP": { "443": { "HTTPS": true } },
+  "Web": {
+    "fitness.tail31cf64.ts.net:443": {
+      "Handlers": {
+        "/": { "Proxy": "http://im28-sparkyfitness_frontend_1:80" }
+      }
+    }
+  },
+  "AllowFunnel": { "fitness.tail31cf64.ts.net:443": true }
+}

@@ -3,11 +3,11 @@ id: im28-public-gateway
 category: networking
 name: Public Gateway
 icon: https://cdn.jsdelivr.net/gh/im28/umbrel-app-store@main/im28-public-gateway/icon.png
-version: "1.0.0"
-tagline: The few paths that are reachable from the internet, each on its own Tailscale Funnel node
+version: "1.1.0"
+tagline: Everything reachable from the internet, each service on its own Tailscale Funnel node
 description: >-
   Holds everything on this Umbrel that is public, so it can be reviewed and switched off in one place.
-  Each service gets its own Tailscale node, tag and Funnel, limited to a few paths. The umbrel node itself
+  Each service gets its own Tailscale node, tag and Funnel, limited to the paths it needs. The umbrel node itself
   never runs Funnel, and the tags have no access to the tailnet.
 
 
@@ -19,6 +19,10 @@ description: >-
   (/api/v1/koreader), so e-readers work away from home. BookOrbit's web UI, login and other APIs stay private.
 
 
+  fitness (tag:fitness-public): all of SparkyFitness, web UI and phone apps, for the family. SparkyFitness's own
+  accounts protect it, and its sign-ups stay closed unless you open them.
+
+
   Each node logs in once with a single-use auth key for its tag, placed at
   ${APP_DATA_DIR}/data/tailscale-<node>/authkey and deleted after first boot.
 developer: im28 (Immich Public Proxy by Alan Grainger)
@@ -26,12 +30,13 @@ website: https://github.com/im28/umbrel-app-store
 dependencies:
   - immich
   - im28-bookorbit
+  - im28-sparkyfitness
 repo: https://github.com/im28/umbrel-app-store
 support: https://github.com/im28/umbrel-app-store/issues
 port: 3871
 gallery: []
 path: "/share/healthcheck"
 defaultPassword: ""
-releaseNotes: "First release. Replaces im28-photos-share (same photos node) and adds the books node for BookOrbit's reading paths."
+releaseNotes: "Adds the fitness node: SparkyFitness at https://fitness.<tailnet>.ts.net."
 submitter: im28
 submission: ""
