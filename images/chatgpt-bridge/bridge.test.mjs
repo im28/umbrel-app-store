@@ -220,11 +220,11 @@ test('sign-in checks the state, the ID token and the plan permission', async () 
   const again = new URL(start(ok.folder)).searchParams;
   assert.deepEqual([again.get('client_id'), again.get('ext_agent_host_id'), again.get('agent_name_hint')], ['oaiapp_9', saved.ext_agent_host_id, null]);
 
-  // A code that is too old leaves nothing saved, and the retry reuses the app ID.
+  // A code that is too old leaves nothing saved, and the retry can use another account.
   const late = fresh();
   await assert.rejects(finish(late.folder, late.address, { fetch: async () => json(400, { error: 'invalid_grant' }) }), /too old/);
   const retry = new URL(start(late.folder)).searchParams;
-  assert.deepEqual([retry.get('client_id'), retry.get('ext_agent_host_id')], ['oaiapp_9', late.link.get('ext_agent_host_id')]);
+  assert.deepEqual([retry.get('client_id'), retry.get('ext_agent_host_id')], ['dynamic_agent_client', late.link.get('ext_agent_host_id')]);
   assert.notEqual(retry.get('state'), late.link.get('state'));
 
   const other = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;

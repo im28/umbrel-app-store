@@ -31,10 +31,11 @@ export function writePrivate(file, value) {
 
 export function start(dir) {
   const saved = readJson(path.join(dir, 'auth.json'));
-  // A sign-in that failed after OpenAI issued an app ID is retried with that ID.
+  // An app ID belongs to the workspace that approved it. After a failed first sign-in a new one is
+  // requested, so another account can be chosen; only the host stays the same.
   const failed = readJson(path.join(dir, 'pending.json'));
   const pending = {
-    client_id: saved?.client_id ?? failed?.client_id ?? null,
+    client_id: saved?.client_id ?? null,
     subject: saved?.subject ?? null,
     host_id: saved?.ext_agent_host_id ?? failed?.host_id ?? `urn:uuid:${crypto.randomUUID()}`,
     verifier: random(),
@@ -86,7 +87,6 @@ export async function finish(dir, address, { fetch = globalThis.fetch } = {}) {
   const clientId = result.get('client_id') ?? pending.client_id;
   if (!clientId || clientId === 'dynamic_agent_client') throw new Error('OpenAI did not issue a client ID');
   if (pending.client_id && clientId !== pending.client_id) throw new Error('OpenAI answered for a different app');
-  writePrivate(path.join(dir, 'pending.json'), { ...pending, client_id: clientId });
 
   const response = await fetch(TOKEN_URL, {
     method: 'POST',
