@@ -1,0 +1,39 @@
+manifestVersion: 1
+id: im28-sparkyfitness
+category: files
+name: SparkyFitness
+icon: https://cdn.jsdelivr.net/gh/im28/umbrel-app-store@main/im28-sparkyfitness/icon.png
+version: "1.13.2"
+tagline: Food, exercise and body tracking for the whole family
+description: >-
+  SparkyFitness is a self-hosted alternative to MyFitnessPal: a food diary with barcode scanning, workouts,
+  body measurements, sleep and heart rate, with phone apps that sync from Apple Health and Health Connect.
+
+
+  Everyone signs in at the public address served by Public Gateway, https://fitness.<tailnet>.ts.net, at home
+  too. Plain http://umbrel.local:3023 opens, but sign-in there does not work, because cookies are HTTPS-only.
+
+
+  Umbrel's login is off for this app: each person has their own SparkyFitness account. The first account
+  created is the administrator.
+
+
+  Sign-ups are open only while the folder data/open-signups exists in this app's folder (Files, then Apps).
+  A new install has it. Create your account, delete the folder and restart the app. To add someone later,
+  create the folder again, restart, let them sign up, then delete it and restart.
+
+
+  Garmin sync is left out of this package.
+developer: CodeWithCJ; packaged by im28
+website: https://codewithcj.github.io/SparkyFitness/
+dependencies: []
+repo: https://github.com/CodeWithCJ/SparkyFitness
+support: https://github.com/im28/umbrel-app-store/issues
+port: 3023
+gallery: []
+path: ""
+defaultUsername: ""
+defaultPassword: ""
+releaseNotes: "First release: SparkyFitness 1.13.2, based on the project's own Umbrel package."
+submitter: im28
+submission: ""

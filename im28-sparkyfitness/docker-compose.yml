@@ -1,0 +1,99 @@
+version: "3.7"
+
+# SparkyFitness (nginx frontend, Node server, Postgres). Adapted from the project's own Umbrel package:
+# https://github.com/CodeWithCJ/SparkyFitness/tree/main/umbrel/sparkyfitness
+# Differences: the public Funnel address (im28-public-gateway, node "fitness") is the main origin with
+# HTTPS-only cookies, sign-ups are switched by a folder (see exports.sh), there is no Garmin sidecar,
+# and every service has a memory limit.
+
+services:
+  app_proxy:
+    environment:
+      APP_HOST: im28-sparkyfitness_frontend_1
+      APP_PORT: 80
+      # Family members have their own SparkyFitness accounts, not the Umbrel password.
+      PROXY_AUTH_ADD: "false"
+
+  db:
+    image: postgres:18.3-alpine@sha256:54451ecb8ab38c24c3ec123f2fd501303a3a1856a5c66e98cecf2460d5e1e9d7
+    restart: on-failure
+    stop_grace_period: 1m
+    environment:
+      POSTGRES_DB: sparkyfitness_db
+      POSTGRES_USER: sparky
+      POSTGRES_PASSWORD: ${APP_IM28_SPARKYFITNESS_DB_PASSWORD}
+    volumes:
+      # postgres:18 keeps PGDATA in /var/lib/postgresql/18/docker, so the parent is mounted.
+      - ${APP_DATA_DIR}/data/postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sparky -d sparkyfitness_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    mem_limit: 384m
+    cpu_shares: 512
+
+  server:
+    image: codewithcj/sparkyfitness_server:v1.13.2@sha256:4fb4dbf6b10683c838141574bfe01cd64e0793a321a1c0b3c8f2d9c60e2c043c
+    restart: on-failure
+    # Longer than the server's own 15 s shutdown limit.
+    stop_grace_period: 20s
+    # Works because the upload temp folder below is a mount this user owns.
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SPARKY_FITNESS_DB_HOST: im28-sparkyfitness_db_1
+      SPARKY_FITNESS_DB_PORT: 5432
+      SPARKY_FITNESS_DB_NAME: sparkyfitness_db
+      SPARKY_FITNESS_DB_USER: sparky
+      SPARKY_FITNESS_DB_PASSWORD: ${APP_IM28_SPARKYFITNESS_DB_PASSWORD}
+      SPARKY_FITNESS_APP_DB_USER: sparky_app
+      SPARKY_FITNESS_APP_DB_PASSWORD: ${APP_IM28_SPARKYFITNESS_APP_DB_PASSWORD}
+      SPARKY_FITNESS_API_ENCRYPTION_KEY: ${APP_IM28_SPARKYFITNESS_API_ENCRYPTION_KEY}
+      BETTER_AUTH_SECRET: ${APP_IM28_SPARKYFITNESS_BETTER_AUTH_SECRET}
+      # The one address everybody uses. Passkeys are tied to this host name.
+      SPARKY_FITNESS_FRONTEND_URL: https://fitness.tail31cf64.ts.net
+      # Umbrel's own HTTPS on the app port: for creating the first account before the Funnel is on, and
+      # as a way in if the Funnel is down. No http:// origin here: one would drop the Secure cookie flag.
+      SPARKY_FITNESS_EXTRA_TRUSTED_ORIGINS: https://umbrel.tail31cf64.ts.net:${APP_PROXY_PORT},https://${DEVICE_DOMAIN_NAME}:${APP_PROXY_PORT}
+      SPARKY_FITNESS_DISABLE_SIGNUP: ${APP_IM28_SPARKYFITNESS_DISABLE_SIGNUP}
+      # Two proxies on both routes: Tailscale Funnel or Umbrel's gateway, then the frontend's nginx. Both
+      # outer proxies overwrite X-Forwarded-For, so this gives the real client address for rate limits.
+      SPARKY_FITNESS_TRUSTED_PROXY_HOPS: "2"
+      SPARKY_FITNESS_CUSTOM_TEMP_DIRECTORY: /app/SparkyFitnessServer/data/upload-tmp
+      NODE_ENV: production
+      SPARKY_FITNESS_SERVER_PORT: 3010
+      SPARKY_FITNESS_LOG_LEVEL: ERROR
+    volumes:
+      - ${APP_DATA_DIR}/data/uploads:/app/SparkyFitnessServer/uploads
+      - ${APP_DATA_DIR}/data/backup:/app/SparkyFitnessServer/backup
+      - ${APP_DATA_DIR}/data/upload-tmp:/app/SparkyFitnessServer/data/upload-tmp
+    healthcheck:
+      # Migrations run before the server listens, so the first start is slow.
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:3010/api/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 180s
+    mem_limit: 768m
+    cpu_shares: 512
+
+  frontend:
+    image: codewithcj/sparkyfitness:v1.13.2@sha256:155cb6ad2cc0de06007199f5ba7628c37bdeedbe10068527d855e6f2fc961837
+    restart: on-failure
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      SPARKY_FITNESS_SERVER_HOST: im28-sparkyfitness_server_1
+      SPARKY_FITNESS_SERVER_PORT: 3010
+      SPARKY_FITNESS_FRONTEND_URL: https://fitness.tail31cf64.ts.net
+      # nginx counts every visitor as the proxy in front of it, so this limit is shared by the household.
+      NGINX_RATE_LIMIT: 20r/s
+    mem_limit: 128m
+    cpu_shares: 512
