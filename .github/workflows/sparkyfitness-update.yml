@@ -1,0 +1,48 @@
+# Once a week, checks for a new SparkyFitness release. If there is one, pushes a branch with the new image
+# digests and opens an issue with a link that turns the branch into a pull request. Nothing reaches the
+# Umbrel until that pull request is merged and the app is updated from the dashboard.
+name: sparkyfitness update check
+
+on:
+  schedule:
+    - cron: "17 1 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: update
+        # Named so that pipefail is on and a failed check fails the run.
+        shell: bash
+        run: python3 .github/scripts/sparkyfitness_update.py | tee -a "$GITHUB_OUTPUT"
+
+      - if: steps.update.outputs.changed == 'true'
+        env:
+          CURRENT: ${{ steps.update.outputs.current }}
+          LATEST: ${{ steps.update.outputs.latest }}
+        run: |
+          branch="sparkyfitness-$LATEST"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "$branch already exists"; exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "im28-sparkyfitness $LATEST"
+          git push origin "$branch"
+          repo="https://github.com/$GITHUB_REPOSITORY"
+          up="https://github.com/CodeWithCJ/SparkyFitness"
+          gh issue create --title "SparkyFitness $LATEST is out (installed package: $CURRENT)" --body "$(printf '%s\n' \
+            "[Open the pull request]($repo/compare/main...$branch?expand=1), merge it, then update SparkyFitness from the Umbrel dashboard." "" \
+            "- [Release notes]($up/releases/tag/v$LATEST)" \
+            "- [Security advisories]($up/security/advisories)" \
+            "- [Changes to upstream's Umbrel package]($up/commits/v$LATEST/umbrel/sparkyfitness): copy over any new setting by hand.")"
