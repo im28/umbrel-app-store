@@ -4,7 +4,7 @@ version: "3.7"
 # https://github.com/CodeWithCJ/SparkyFitness/tree/main/umbrel/sparkyfitness
 # Differences: the public Funnel address (im28-public-gateway, node "fitness") is the main origin with
 # HTTPS-only cookies, sign-ups are switched by a folder (see exports.sh), there is no Garmin sidecar,
-# and every service has a memory limit.
+# a bridge to the owner's ChatGPT plan is added, and every service has a memory limit.
 
 services:
   app_proxy:
@@ -97,3 +97,22 @@ services:
       NGINX_RATE_LIMIT: 20r/s
     mem_limit: 128m
     cpu_shares: 512
+
+  # Optional: an AI provider that uses the owner's ChatGPT plan. Without data/chatgpt/auth.json it only
+  # waits. Other apps on Umbrel's network can reach it, so it asks for the key in that file.
+  # Setup: images/chatgpt-bridge/README.md in this repo.
+  chatgpt:
+    image: ghcr.io/im28/umbrel-chatgpt-bridge:5ee8e7f25bba04083ea3cd90e3f7fb6e5a40f7d8@sha256:1aa528147a0f0f27ec7282d4f4f0deba6ada70b4461fe5b7ee3e58add97153ff
+    restart: on-failure
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    environment:
+      AUTH_FILE: /data/auth.json
+      DEFAULT_MODEL: gpt-6.1-terra
+      DEFAULT_EFFORT: low
+    volumes:
+      - ${APP_DATA_DIR}/data/chatgpt:/data
+    mem_limit: 192m
+    cpu_shares: 256
