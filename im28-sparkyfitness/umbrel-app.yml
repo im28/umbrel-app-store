@@ -3,7 +3,7 @@ id: im28-sparkyfitness
 category: files
 name: SparkyFitness
 icon: https://cdn.jsdelivr.net/gh/im28/umbrel-app-store@main/im28-sparkyfitness/icon.png
-version: "1.13.2-1"
+version: "1.14.1"
 tagline: Food, exercise and body tracking for the whole family
 description: >-
   SparkyFitness is a self-hosted alternative to MyFitnessPal: a food diary with barcode scanning, workouts,
@@ -38,6 +38,6 @@ gallery: []
 path: ""
 defaultUsername: ""
 defaultPassword: ""
-releaseNotes: "Food photos and the AI chat can now use your ChatGPT plan, after a one-time sign-in. SparkyFitness itself is unchanged (1.13.2)."
+releaseNotes: "SparkyFitness 1.14.1: https://github.com/CodeWithCJ/SparkyFitness/releases/tag/v1.14.1"
 submitter: im28
 submission: ""
