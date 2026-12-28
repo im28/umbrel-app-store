@@ -4,7 +4,7 @@ category: developer
 name: T3 Code
 icon: https://cdn.jsdelivr.net/gh/im28/umbrel-app-store@main/im28-t3-code/icon.png
 # The package version. T3 Code itself updates from the T3 apps, so it is not pinned here.
-version: "1.3.0"
+version: "1.3.1"
 tagline: Run Claude Code agents on your Umbrel and talk to them from anywhere
 description: >-
   T3 Code runs coding agents such as Claude Code on a machine that stays on, and lets you
@@ -65,8 +65,7 @@ backupIgnore:
   - desktop/home/.local/state/cua-driver/browser-profiles/*/Default/Cache/*
   - desktop/home/.local/state/cua-driver/browser-profiles/*/Default/Code Cache/*
 releaseNotes: >-
-  Open T3 Code from the Umbrel dashboard without entering a pairing code. Use T3's
-  Sharing & access settings to pair more devices. Requires Umbrel app authentication.
-  Anyone granted access to this app can run commands and manage T3 devices.
+  T3 Code finds your other Tailscale machines by name, so you can link them with their
+  *.ts.net address. Name lookups now go through the Umbrel's Tailscale, with 1.1.1.1 as a backup.
 submitter: im28
 submission: ""
