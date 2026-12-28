@@ -18,6 +18,12 @@ services:
     image: ghcr.io/im28/umbrel-t3-code:latest@sha256:f110b67b2c9645275c116d35a0214520279d930d35b20b6030e76cc3db8bf46e
     # Shown as the environment's name in the T3 apps (the server inherits it from here).
     hostname: umbrel
+    # Look names up through the Umbrel's own Tailscale (MagicDNS), so T3 can link other machines by their
+    # *.ts.net name. `server`, `dashboard` and `desktop` share this. Tailscale also resolves normal
+    # internet names. The second server is only a backup: while Tailscale is off, lookups wait for it first.
+    dns:
+      - 100.100.100.100
+      - 1.1.1.1
     init: true
     restart: on-failure
     user: "1000:1000"
